@@ -407,6 +407,29 @@ export const HelpPage: React.FC<Props> = ({ lang, branding, dark }) => {
           </div>
         </div>
       </div>
+
+      {/* Strict Legal & Anti-Forgery Notice */}
+      <div className="om-card p-5 border-2 border-rose-500/70 bg-rose-500/5 space-y-2.5">
+        <div className="text-sm font-extrabold text-rose-600 dark:text-rose-400 flex items-center gap-2 uppercase tracking-wide">
+          <Shield className="w-4 h-4 shrink-0" />
+          {t(
+            'Peringatan Hukum Keras — Dilarang Memalsukan Dokumen',
+            'Strict Legal Warning — Document Forgery Strictly Prohibited'
+          )}
+        </div>
+        <p className="text-xs leading-relaxed opacity-95">
+          {t(
+            'DILARANG KERAS menggunakan OnlyMage untuk memalsukan, merekayasa, mengubah isi, atau membuat dokumen palsu dalam bentuk apa pun (KTP, SIM, Paspor, KK, Ijazah, Kontrak, Invoice, Bukti Transfer, Stempel, maupun Tanda Tangan orang lain). Segala tindakan ilegal, penipuan, pencurian identitas, dan penyalahgunaan aplikasi ini DILARANG sesuai ketentuan hukum pidana & perdata yang berlaku (termasuk KUHP & UU ITE).',
+            'It is STRICTLY PROHIBITED to use OnlyMage to forge, fabricate, alter, counterfeit, or falsify any document (ID cards, driver licenses, passports, diplomas, contracts, invoices, bank receipts, official stamps, or another person’s signature). All illegal activities, fraud, identity theft, and unlawful misuse are strictly forbidden under applicable criminal and civil laws.'
+          )}
+        </p>
+        <p className="text-[11px] font-semibold opacity-80">
+          {t(
+            'Hanya gunakan untuk dokumen/gambar milik sendiri yang sah atau dengan izin resmi pemiliknya. Pengembang dibebaskan dari segala tanggung jawab hukum atas penyalahgunaan pengguna.',
+            'Use ONLY on your own lawful files or with explicit owner permission. The creator disclaims all liability for unlawful misuse.'
+          )}
+        </p>
+      </div>
     </div>
   )
 }

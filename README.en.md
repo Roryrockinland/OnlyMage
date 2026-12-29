@@ -161,6 +161,18 @@ Available MCP tools: `doctor`, `inspect_local_image`, `remove_checkerboard_tool`
 
 ---
 
+## ⚠️ STRICT LEGAL WARNING — DOCUMENT FORGERY IS STRICTLY PROHIBITED
+
+> **STOP — READ CAREFULLY BEFORE USING ONLYMAGE:**
+>
+> It is **STRICTLY PROHIBITED** to use **OnlyMage** (including *Document Scan*, *Background Removal*, *ID Photo*, *Signature Extraction*, *ID Card Auto-Layout*, *Vectorization*, or any image-editing feature) to **forge, fabricate, alter, manipulate, counterfeit, or falsify any document**, including but not limited to **national IDs, driver's licenses, passports, family records, diplomas, certificates, contracts, invoices, bank/payment receipts, official stamps, another person's signature, or any government, financial, or legal record**.
+>
+> **All illegal activities—including fraud, identity theft, signature forgery, counterfeiting, copyright infringement, and any unlawful misuse of this software—are strictly forbidden** and constitute **serious criminal offenses** punishable under applicable **criminal and civil laws** (including the Indonesian Criminal Code/KUHP, ITE Law, and equivalent international statutes).
+>
+> **OnlyMage** may ONLY be used for **lawful processing of your own documents and images** or materials for which you hold **explicit legal authorization**. The creator (**Rory Prayana / RORYROCKINLAND**) **does not condone, permit, or accept any liability** for any unlawful misuse by any user.
+
+---
+
 ## Credits & License
 
 - **Project:** **OnlyMage v1.1.0**

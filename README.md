@@ -138,6 +138,18 @@ Config lokal (`stdio`):
 
 ---
 
+## ⚠️ PERINGATAN HUKUM KERAS — DILARANG MEMALSUKAN DOKUMEN
+
+> **STOP — BACA DENGAN SEKSAMA SEBELUM MENGGUNAKAN ONLYMAGE:**
+>
+> **DILARANG KERAS** menggunakan **OnlyMage** (termasuk fitur *Scan Dokumen*, *Hapus Background*, *Pas Foto*, *Tanda Tangan*, *Auto-Layout KTP*, *Vectorize*, maupun *Editor Gambar*) untuk **memalsukan, memanipulasi, merekayasa, mengubah isi, atau membuat dokumen palsu dalam bentuk apa pun**, termasuk namun tidak terbatas pada **KTP, SIM, Paspor, KK, Ijazah, Surat Keterangan, Kontrak, Invoice, Bukti Transfer, Stempel, Tanda Tangan orang lain, atau Dokumen Resmi/Pemerintah/Hukum lainnya**.
+>
+> **Segala tindakan ilegal, penipuan, pencurian identitas, pelanggaran hak cipta, pemalsuan tanda tangan, maupun penyalahgunaan perangkat lunak ini sepenuhnya DILARANG** dan merupakan **tindak pidana berat** yang dapat dijerat **hukum pidana & perdata yang berlaku** (termasuk ketentuan pemalsuan surat/dokumen dalam **KUHP** dan **UU ITE** di Indonesia maupun hukum internasional terkait).
+>
+> **OnlyMage** hanya diperbolehkan untuk **pengolahan dokumen & gambar milik Anda sendiri yang sah** atau yang memiliki **izin resmi pemiliknya**. Pengembang (**Rory Prayana / RORYROCKINLAND**) **tidak mendukung, tidak mengizinkan, dan dibebaskan dari segala tanggung jawab hukum** atas penyalahgunaan oleh pengguna mana pun.
+
+---
+
 ## Credits & Lisensi
 
 - **Project:** **OnlyMage v1.1.0**

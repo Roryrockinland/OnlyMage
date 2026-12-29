@@ -339,6 +339,9 @@ export function App() {
         <footer className="px-5 py-3 border-t border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-75">
           <div>
             <b>{branding.appName}</b> v{branding.version} • {lang === 'id' ? 'Dirancang & dibuat oleh' : 'Designed & built by'} <b className="om-accent-text">{branding.studio}</b> ({branding.author})
+            <span className="ml-2 font-bold text-rose-600 dark:text-rose-400">
+              • {lang === 'id' ? 'DILARANG memalsukan dokumen / tindakan ilegal!' : 'NO document forgery / illegal use!'}
+            </span>
           </div>
           <div className="flex items-center gap-3 font-mono">
             <a href={branding.instagramUrl} target="_blank" rel="noreferrer" className="hover:om-accent-text">{branding.instagramHandle}</a>
