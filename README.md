@@ -1,5 +1,10 @@
 <div align="center">
 
+[![Bahasa Indonesia](https://img.shields.io/badge/🇮🇩_Bahasa_Indonesia-AKTIF-00E65A?style=for-the-badge)](README.md)
+[![English](https://img.shields.io/badge/🇬🇧_Read_in_English-Switch-B026FF?style=for-the-badge)](README.en.md)
+
+<br />
+
 <img src="docs/assets/hero-banner-v1.1.jpg" alt="OnlyMage v1.1 by RORYROCKINLAND" width="100%" />
 
 <br />
@@ -138,7 +143,7 @@ Config lokal (`stdio`):
 - **Project:** **OnlyMage v1.1.0**
 - **Creator & Designer:** **Rory Prayana** (**RORYROCKINLAND**)
 - **Instagram:** [@roryrockinland](https://instagram.com/roryrockinland)
-- **Email:** *(edit di [`BRANDING.json`](BRANDING.json))*
+- **Email:** [roryjnr181@gmail.com](mailto:roryjnr181@gmail.com)
 - **Lisensi:** [MIT License](LICENSE) — Copyright © 2026 Rory Prayana (RORYROCKINLAND)
 - **Lisensi Model AI:** Default aman komersial (**MIT / Apache-2.0**: `BiRefNet`, `BEN2`, `IS-Net`, `Silueta`, `U²-Netp`). Model opsional non-komersial (`Bria RMBG 2.0`, CC-BY-NC 4.0) tidak dipasang default dan diberi label peringatan jelas.
 

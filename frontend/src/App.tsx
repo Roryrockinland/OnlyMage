@@ -34,7 +34,7 @@ const DEFAULT_BRAND: BrandingInfo = {
   author: 'Rory Prayana',
   instagramHandle: '@roryrockinland',
   instagramUrl: 'https://instagram.com/roryrockinland',
-  email: 'roryrockinland@your-email.com',
+  email: 'roryjnr181@gmail.com',
   license: 'MIT',
   repository: 'https://github.com/roryrockinland/OnlyMage',
 }

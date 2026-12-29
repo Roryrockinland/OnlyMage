@@ -48,8 +48,7 @@ def get_branding() -> dict[str, Any]:
         "author": "Rory Prayana",
         "instagramHandle": "@roryrockinland",
         "instagramUrl": "https://instagram.com/roryrockinland",
-        "email": "roryrockinland@your-email.com",
-        "emailNote": "Ganti alamat email ini di BRANDING.json dengan email resmi Anda.",
+        "email": "roryjnr181@gmail.com",
         "license": "MIT",
         "repository": "https://github.com/roryrockinland/OnlyMage",
     }
