@@ -425,8 +425,8 @@ export const HelpPage: React.FC<Props> = ({ lang, branding, dark }) => {
         </p>
         <p className="text-[11px] font-semibold opacity-80">
           {t(
-            'Hanya gunakan untuk dokumen/gambar milik sendiri yang sah atau dengan izin resmi pemiliknya. Pengembang dibebaskan dari segala tanggung jawab hukum atas penyalahgunaan pengguna.',
-            'Use ONLY on your own lawful files or with explicit owner permission. The creator disclaims all liability for unlawful misuse.'
+            'Hanya gunakan untuk dokumen/gambar milik sendiri yang sah atau dengan izin resmi pemiliknya. Segala risiko dan konsekuensi hukum sepenuhnya adalah TANGGUNG JAWAB PENGGUNA, bukan pembuat maupun developer software ini.',
+            'Use ONLY on your own lawful files or with explicit owner permission. ALL risks and legal consequences are the SOLE RESPONSIBILITY OF THE USER, NOT the creator or developer of this software.'
           )}
         </p>
       </div>

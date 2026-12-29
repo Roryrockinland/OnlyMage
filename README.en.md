@@ -169,7 +169,7 @@ Available MCP tools: `doctor`, `inspect_local_image`, `remove_checkerboard_tool`
 >
 > **All illegal activities—including fraud, identity theft, signature forgery, counterfeiting, copyright infringement, and any unlawful misuse of this software—are strictly forbidden** and constitute **serious criminal offenses** punishable under applicable **criminal and civil laws** (including the Indonesian Criminal Code/KUHP, ITE Law, and equivalent international statutes).
 >
-> **OnlyMage** may ONLY be used for **lawful processing of your own documents and images** or materials for which you hold **explicit legal authorization**. The creator (**Rory Prayana / RORYROCKINLAND**) **does not condone, permit, or accept any liability** for any unlawful misuse by any user.
+> **OnlyMage** may ONLY be used for **lawful processing of your own documents and images** or materials for which you hold **explicit legal authorization**. **ALL risks, damages, and legal consequences are 100% the sole responsibility of the user — NOT the creator or developer of this software** (Rory Prayana / RORYROCKINLAND). The creator does not condone, permit, or accept any legal liability whatsoever for any misuse by any user.
 
 ---
 

@@ -340,7 +340,7 @@ export function App() {
           <div>
             <b>{branding.appName}</b> v{branding.version} • {lang === 'id' ? 'Dirancang & dibuat oleh' : 'Designed & built by'} <b className="om-accent-text">{branding.studio}</b> ({branding.author})
             <span className="ml-2 font-bold text-rose-600 dark:text-rose-400">
-              • {lang === 'id' ? 'DILARANG memalsukan dokumen / tindakan ilegal!' : 'NO document forgery / illegal use!'}
+              • {lang === 'id' ? 'DILARANG memalsukan dokumen! Segala risiko tanggung jawab pengguna.' : 'NO document forgery! All risks are the user’s responsibility.'}
             </span>
           </div>
           <div className="flex items-center gap-3 font-mono">

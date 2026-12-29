@@ -146,7 +146,7 @@ Config lokal (`stdio`):
 >
 > **Segala tindakan ilegal, penipuan, pencurian identitas, pelanggaran hak cipta, pemalsuan tanda tangan, maupun penyalahgunaan perangkat lunak ini sepenuhnya DILARANG** dan merupakan **tindak pidana berat** yang dapat dijerat **hukum pidana & perdata yang berlaku** (termasuk ketentuan pemalsuan surat/dokumen dalam **KUHP** dan **UU ITE** di Indonesia maupun hukum internasional terkait).
 >
-> **OnlyMage** hanya diperbolehkan untuk **pengolahan dokumen & gambar milik Anda sendiri yang sah** atau yang memiliki **izin resmi pemiliknya**. Pengembang (**Rory Prayana / RORYROCKINLAND**) **tidak mendukung, tidak mengizinkan, dan dibebaskan dari segala tanggung jawab hukum** atas penyalahgunaan oleh pengguna mana pun.
+> **OnlyMage** hanya diperbolehkan untuk **pengolahan dokumen & gambar milik Anda sendiri yang sah** atau yang memiliki **izin resmi pemiliknya**. **Segala risiko, dampak, dan konsekuensi hukum sepenuhnya merupakan tanggung jawab pribadi pengguna — BUKAN tanggung jawab pembuat maupun developer software ini** (Rory Prayana / RORYROCKINLAND). Pengembang tidak mendukung, tidak mengizinkan, dan dibebaskan sepenuhnya dari segala tuntutan hukum atas penyalahgunaan oleh pengguna mana pun.
 
 ---
 
