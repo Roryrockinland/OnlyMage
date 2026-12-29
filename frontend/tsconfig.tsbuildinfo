@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/db.ts","./src/main.tsx","./src/types.ts","./src/components/filemanagerpage.tsx","./src/components/helppage.tsx","./src/components/historypage.tsx","./src/components/onlymagelogo.tsx","./src/components/studiopage.tsx","./src/components/utilitypages.tsx"],"version":"5.9.3"}

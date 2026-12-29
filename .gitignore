@@ -1,0 +1,33 @@
+# Python & virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Node & Frontend build
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+
+# Local runtime storage, models & portable binaries
+models/*
+!models/.gitkeep
+!models/custom/.gitkeep
+bin/*
+!bin/.gitkeep
+workspace/*
+!workspace/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.tmp

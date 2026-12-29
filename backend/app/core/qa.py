@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from typing import Any
+
+import cv2
+import numpy as np
+
+
+def evaluate_qa(
+    original_rgba: np.ndarray,
+    result_rgba: np.ndarray,
+    svg_info: dict[str, Any] | None = None,
+    dpi: int = 300,
+) -> tuple[dict[str, Any], np.ndarray]:
+    """
+    Compute Auto-QA score (0-100), actionable warnings, and a visual Artifact Heatmap RGBA image.
+    """
+    h, w = result_rgba.shape[:2]
+    alpha = result_rgba[:, :, 3]
+    rgb = result_rgba[:, :, :3].astype(np.float32)
+
+    score = 98
+    warnings: list[str] = []
+    heatmap = np.zeros((h, w, 4), dtype=np.uint8)
+
+    # Check semi-transparent halo fringe near border.
+    semi = (alpha > 15) & (alpha < 210)
+    semi_ratio = float(np.mean(semi))
+    if semi_ratio > 0.14:
+        score -= 10
+        warnings.append("Terdapat cukup banyak pixel semi-transparan di tepi; aktifkan Defringe jika terlihat halo.")
+        heatmap[semi] = [255, 165, 0, 120]
+
+    # Check tiny stray dust specks floating outside subject.
+    fg = (alpha > 20).astype(np.uint8)
+    nl, cl, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
+    dust = 0
+    for i in range(1, nl):
+        if stats[i, cv2.CC_STAT_AREA] <= 12:
+            dust += 1
+            heatmap[cl == i] = [255, 40, 80, 180]
+    if dust > 15:
+        score -= 8
+        warnings.append(f"Terdeteksi {dust} bintik kecil sisa latar.")
+
+    # Check print resolution warning for 300 DPI.
+    if dpi >= 300 and max(w, h) < 1200:
+        score -= 12
+        warnings.append(f"Resolusi ({w}×{h}px) agak rendah untuk cetak 300 DPI; disarankan aktifkan Make HD.")
+
+    # Check vector path complexity if SVG generated.
+    if svg_info:
+        pc = int(svg_info.get("path_count", 0))
+        if pc > 1200:
+            score -= 8
+            warnings.append(f"Jumlah path SVG cukup padat ({pc} path); gunakan preset Logo/Flat agar ringan di CorelDRAW/plotter.")
+        elif pc == 0:
+            score -= 15
+            warnings.append("SVG tidak menghasilkan path; coba turunkan threshold atau cek transparansi.")
+
+    # Check accidental total erase.
+    fg_ratio = float(np.mean(alpha > 20))
+    if fg_ratio < 0.005:
+        score = min(score, 25)
+        warnings.append("Hampir seluruh gambar menjadi transparan! Turunkan toleransi atau gunakan Brush Restore.")
+    elif fg_ratio > 0.99 and np.mean(original_rgba[:, :, 3] < 20) < 0.01:
+        score -= 6
+        warnings.append("Background belum terdeteksi terhapus; coba pilih model AI atau aktifkan Anti-Checkerboard.")
+
+    # Subtle neutral-gray edge check on dark/light boundary.
+    edge = cv2.dilate((alpha == 0).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1) == 1
+    edge_fg = edge & (alpha > 180)
+    if np.any(edge_fg):
+        sat = np.max(rgb[edge_fg], axis=1) - np.min(rgb[edge_fg], axis=1)
+        gray_edge_ratio = float(np.mean((sat < 12) & (rgb[edge_fg, 0] > 180)))
+        if gray_edge_ratio > 0.45:
+            score -= 5
+            warnings.append("Sebagian tepi berwarna abu-abu/putih netral; cek preview di latar Hitam/Hijau Neon.")
+            ys, xs = np.where(edge_fg)
+            heatmap[ys, xs] = [176, 38, 255, 110]
+
+    score = max(0, min(100, int(score)))
+    return (
+        {
+            "score": score,
+            "grade": "A" if score >= 90 else "B" if score >= 75 else "C" if score >= 55 else "D",
+            "warnings": warnings,
+            "metrics": {
+                "foreground_ratio": round(fg_ratio, 4),
+                "semi_transparent_ratio": round(semi_ratio, 4),
+                "dust_specks": dust,
+            },
+        },
+        heatmap,
+    )

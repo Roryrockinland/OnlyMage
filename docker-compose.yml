@@ -1,0 +1,11 @@
+services:
+  onlymage:
+    build: .
+    container_name: onlymage-studio
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./workspace:/app/workspace
+      - ./models:/app/models
+      - ./bin:/app/bin
+    restart: unless-stopped

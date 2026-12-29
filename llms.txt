@@ -1,0 +1,10 @@
+# OnlyMage by RORYROCKINLAND
+> Local-first AI Background Remover, Anti Fake-Checkerboard, Make HD, Vector SVG, Print & PSD Studio. 100% local, zero API cost, MIT license.
+
+- Entry docs: README.md
+- AI automated installer: AI_INSTALL.md
+- Agent skill: skills/onlymage/SKILL.md
+- Blueprint & schema: BLUEPRINT.md
+- MCP Server: backend/app/mcp_server.py (stdio)
+- Web UI: frontend/ (React + Vite + Tailwind + Dexie IndexedDB)
+- Core Engine: backend/app/core/

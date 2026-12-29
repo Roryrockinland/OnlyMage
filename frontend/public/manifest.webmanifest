@@ -1,0 +1,17 @@
+{
+  "name": "OnlyMage — Local AI Cutout, Scan & Vector Studio",
+  "short_name": "OnlyMage",
+  "description": "Local-first AI Background Remover, Anti-Checkerboard, Neon Glow Extract, Document Scanner, Pas Foto Studio, Make HD & Vector SVG by RORYROCKINLAND",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07070D",
+  "theme_color": "#00E65A",
+  "icons": [
+    {
+      "src": "/onlymage-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
