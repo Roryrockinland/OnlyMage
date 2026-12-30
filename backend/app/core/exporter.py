@@ -162,15 +162,21 @@ def save_psd_bytes(
             )
         )
 
-    psd = nested_layers.nested_layers_to_psd(
-        psd_layers,
-        color_mode=ColorMode.rgb,
-        size=(max_h, max_w),
-        compression=Compression.raw,
-    )
-    buf = io.BytesIO()
-    psd.write(buf)
-    return buf.getvalue()
+    for comp in (Compression.rle, Compression.raw):
+        try:
+            psd = nested_layers.nested_layers_to_psd(
+                psd_layers,
+                color_mode=ColorMode.rgb,
+                size=(max_h, max_w),
+                compression=comp,
+            )
+            buf = io.BytesIO()
+            psd.write(buf)
+            return buf.getvalue()
+        except Exception:
+            if comp == Compression.raw:
+                raise
+    raise RuntimeError("PSD export failed")
 
 
 def save_pdf_bytes(rgba: np.ndarray, dpi: int = 300, title: str = "OnlyMage Print Export") -> bytes:

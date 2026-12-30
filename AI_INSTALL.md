@@ -6,9 +6,9 @@ Jika pengguna meminta Anda memasang **OnlyMage**, ikuti langkah berikut secara b
    - Cek `uv --version` (jika belum ada, install dari `https://astral.sh/uv/install.ps1` di Windows atau `https://astral.sh/uv/install.sh` di macOS/Linux).
    - Cek `nvidia-smi` untuk mengetahui apakah GPU NVIDIA tersedia.
 2. **Buat Virtual Environment Python 3.12 & Install Dependensi:**
-   - Jalankan `scripts/install.bat` (Windows) atau `scripts/install.sh` (macOS/Linux) — ini otomatis menginstall seluruh paket dari `requirements.txt` (termasuk `pymatting` dan `onnxruntime`).
-   - Alternatif manual: `uv pip install --python .venv/Scripts/python.exe -r requirements.txt` (Windows) atau `pip install -r requirements.txt`.
-   - Untuk membangun ulang frontend React (opsional jika `frontend/dist` belum ada): jalankan `npm install && npm run build` di folder `frontend/`.
+   - Jalankan `scripts/install.bat` (Windows) atau `scripts/install.sh` (macOS/Linux) — otomatis memakai `uv` atau fallback `python -m venv` + `pip --prefer-binary`, membangun `frontend/dist` bila `npm` ada, dan memasang dependensi ringan dari `requirements.txt` (`pymatting` opsional via `.[matting]` agar tidak gagal/hang di Windows).
+   - Untuk hasil remove background jauh lebih bersih: tambahkan `--standard` (`scripts/install.bat --standard` atau `./scripts/install.sh --standard`).
+   - Alternatif manual: `pip install --prefer-binary -r requirements.txt` lalu `cd frontend && npm ci && npm run build`.
 3. **Verifikasi Kesehatan Sistem:**
    - Jalankan `cd backend && ../.venv/Scripts/python.exe -m app.cli doctor` (Windows) atau `../.venv/bin/python -m app.cli doctor` (macOS/Linux).
 4. **Daftarkan MCP Server OnlyMage (Mode `stdio`):**
@@ -25,4 +25,4 @@ Jika pengguna meminta Anda memasang **OnlyMage**, ikuti langkah berikut secara b
    }
    ```
 5. **Konfirmasi ke Pengguna:**
-   - Sebutkan status GPU/model, cara membuka Web UI (`scripts/start.bat` → `http://127.0.0.1:8000`), dan daftar tool MCP yang aktif.
+   - Sebutkan status RAM/profil (`Eco`/`Balanced`/`Pro`), GPU/model, cara membuka System Tray (`scripts/start_tray.bat` → `http://127.0.0.1:8000` tanpa jendela CMD), opsi auto-startup (`scripts/enable_autostart.bat`), dan daftar tool MCP yang aktif.

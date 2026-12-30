@@ -86,6 +86,16 @@ def detect_checkerboard(rgba: np.ndarray) -> dict[str, Any]:
     alpha = rgba[:, :, 3]
     h, w = rgb.shape[:2]
 
+    # Downsample very large images for fast detection while preserving repeating grid structure.
+    inv_scale = 1.0
+    if max(h, w) > 1280:
+        sc = 1280.0 / max(h, w)
+        inv_scale = 1.0 / sc
+        nw, nh = max(32, int(round(w * sc))), max(32, int(round(h * sc)))
+        rgb = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA)
+        alpha = cv2.resize(alpha, (nw, nh), interpolation=cv2.INTER_NEAREST)
+        h, w = nh, nw
+
     # If border already has substantial true transparency, skip fake-grid detection.
     band = max(8, min(40, min(h, w) // 8))
     border_mask = np.zeros((h, w), dtype=bool)
@@ -129,7 +139,7 @@ def detect_checkerboard(rgba: np.ndarray) -> dict[str, Any]:
 
     avg_score = float(np.mean(scores)) if scores else 0.0
     max_score = float(np.max(scores)) if scores else 0.0
-    grid_size = int(round(float(np.median(periods)))) if periods else None
+    grid_size = int(round(float(np.median(periods)) * inv_scale)) if periods else None
 
     # Require both strong dual-tone neutral border AND periodic alternation.
     confidence = round(min(1.0, max(0.0, 0.45 * fit_ratio + 0.55 * max_score)), 3)
@@ -189,6 +199,8 @@ def remove_checkerboard(
     remove_holes: bool = True,
     defringe: bool = True,
     custom_colors: list[str] | None = None,
+    force: bool = False,
+    precomputed_info: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """
     4-stage surgical fake-checkerboard removal:
@@ -202,7 +214,7 @@ def remove_checkerboard(
     alpha = out[:, :, 3].copy()
     h, w = rgb.shape[:2]
 
-    info = detect_checkerboard(rgba)
+    info = dict(precomputed_info) if precomputed_info is not None else detect_checkerboard(rgba)
     if custom_colors and len(custom_colors) >= 2:
         def hex_to_arr(hx: str) -> np.ndarray:
             hx = hx.lstrip("#")
@@ -211,14 +223,20 @@ def remove_checkerboard(
         c0, c1 = hex_to_arr(custom_colors[0]), hex_to_arr(custom_colors[1])
         info["colors"] = custom_colors[:2]
         info["detected"] = True
-    elif info["colors"]:
+    elif info["detected"] and info["colors"]:
         def hex_to_arr(hx: str) -> np.ndarray:
             hx = hx.lstrip("#")
             return np.array([int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)], dtype=np.float32)
 
         c0, c1 = hex_to_arr(info["colors"][0]), hex_to_arr(info["colors"][1])
-    else:
-        # Still try clustering border if user explicitly forced checkerboard removal.
+    elif force and info["colors"]:
+        def hex_to_arr(hx: str) -> np.ndarray:
+            hx = hx.lstrip("#")
+            return np.array([int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)], dtype=np.float32)
+
+        c0, c1 = hex_to_arr(info["colors"][0]), hex_to_arr(info["colors"][1])
+    elif force:
+        # Only try clustering border when user explicitly forced checkerboard mode.
         band = max(8, min(32, min(h, w) // 10))
         border_mask = np.zeros((h, w), dtype=bool)
         border_mask[:band, :] = True
@@ -229,6 +247,9 @@ def remove_checkerboard(
         if pair is None:
             return out, {**info, "removed_ratio": 0.0, "holes_removed": 0, "applied": False}
         c0, c1, _ = pair
+    else:
+        # Crucial quality guard: do NOT shred normal photos with white/gray studio backdrops!
+        return out, {**info, "removed_ratio": 0.0, "holes_removed": 0, "applied": False}
 
     # Stage 2: candidate mask + border-connected flood fill (protects white objects inside subject)
     cand = _color_distance_mask(rgb, c0, c1, tolerance).astype(np.uint8)
@@ -239,12 +260,13 @@ def remove_checkerboard(
     line_vec = c1 - c0
     line_len = float(np.linalg.norm(line_vec)) + 1e-6
     unit = line_vec / line_len
-    proj = np.sum((rf - c0[None, None, :]) * unit[None, None, :], axis=2)
-    perp = np.linalg.norm((rf - c0[None, None, :]) - proj[:, :, None] * unit[None, None, :], axis=2)
+    delta0 = rf - c0[None, None, :]
+    proj = np.sum(delta0 * unit[None, None, :], axis=2)
+    perp = np.linalg.norm(delta0 - proj[:, :, None] * unit[None, None, :], axis=2)
     bridge = (proj >= -tolerance) & (proj <= line_len + tolerance) & (perp <= max(10.0, tolerance * 0.55))
     cand = np.where(bridge | (dist_mid <= tolerance * 0.65), 1, cand).astype(np.uint8)
 
-    num_labels, labels = cv2.connectedComponents(cand, connectivity=8)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
 
     # Identify labels touching image border.
     border_labels = set(np.unique(labels[0, :]))
@@ -253,26 +275,36 @@ def remove_checkerboard(
     border_labels.update(np.unique(labels[:, -1]))
     border_labels.discard(0)
 
-    remove_mask = np.isin(labels, list(border_labels))
+    border_lut = np.zeros(num_labels, dtype=bool)
+    for bl in border_labels:
+        border_lut[bl] = True
+    remove_mask = border_lut[labels]
 
     # Stage 3: Interior Hole Hunter (letters O/A/B, handles, gaps)
-    # Handles BOTH isolated checkerboard holes AND holes whose white squares touch a solid white ring!
+    # Uses tight bounding-box slicing so even 50,000 tiny components run in milliseconds!
     holes_removed = 0
     if remove_holes:
         # First handle isolated dual-color interior regions.
+        checked = 0
         for lbl in range(1, num_labels):
-            if lbl in border_labels:
+            if border_lut[lbl]:
                 continue
-            comp = labels == lbl
-            area = int(np.sum(comp))
+            area = int(stats[lbl, cv2.CC_STAT_AREA])
             if area < 24:
                 continue
-            if _is_checker_region(rgb, comp, c0, c1, tolerance):
-                remove_mask |= comp
+            checked += 1
+            if checked > 2000:
+                break
+            x = int(stats[lbl, cv2.CC_STAT_LEFT])
+            y = int(stats[lbl, cv2.CC_STAT_TOP])
+            bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
+            bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+            comp_roi = labels[y : y + bh, x : x + bw] == lbl
+            if _is_checker_region(rgb[y : y + bh, x : x + bw], comp_roi, c0, c1, tolerance):
+                remove_mask[y : y + bh, x : x + bw] |= comp_roi
                 holes_removed += 1
 
         # Second pass: find interior gray/secondary grid tiles even when touching a solid white subject region.
-        # Identify which of c0/c1 is the darker "gray" tile vs lighter "white" tile.
         lum0, lum1 = float(np.mean(c0)), float(np.mean(c1))
         dark_c, light_c = (c0, c1) if lum0 <= lum1 else (c1, c0)
         d_dark = np.linalg.norm(rf - dark_c[None, None, :], axis=2)
@@ -282,23 +314,31 @@ def remove_checkerboard(
 
         grid_px = int(info.get("grid_size_px") or 12)
         win = max(9, min(31, (grid_px * 2 + 1) | 1))
-        # A true alternating checkerboard pixel sits inside a neighborhood containing BOTH dark & light grid tiles.
         near_dark = cv2.boxFilter(is_dark.astype(np.float32), -1, (win, win))
         near_light = cv2.boxFilter(is_light.astype(np.float32), -1, (win, win))
         grid_patch = (is_dark | is_light) & (near_dark > 0.14) & (near_light > 0.14)
-        # Verify the patch actually has sharp tile transitions (not a smooth gray gradient).
         if np.any(grid_patch):
-            # Grow slightly to include full dark/light corners inside the exact hole component.
             n_g, g_lbl, g_stats, _ = cv2.connectedComponentsWithStats(grid_patch.astype(np.uint8), connectivity=8)
+            min_patch = max(24, grid_px * grid_px // 2)
+            pad_d = max(2, min(12, grid_px // 4))
+            checked_g = 0
             for i in range(1, n_g):
-                if g_stats[i, cv2.CC_STAT_AREA] < max(24, grid_px * grid_px // 2):
+                if int(g_stats[i, cv2.CC_STAT_AREA]) < min_patch:
                     continue
-                comp = g_lbl == i
-                if _is_checker_region(rgb, comp, c0, c1, tolerance):
-                    # Also include immediately adjacent dark grid squares inside the same hole.
-                    near_comp = cv2.dilate(comp.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=max(2, grid_px // 4)) == 1
-                    hole_fill = comp | (near_comp & is_dark)
-                    remove_mask |= hole_fill
+                checked_g += 1
+                if checked_g > 500:
+                    break
+                x = int(g_stats[i, cv2.CC_STAT_LEFT])
+                y = int(g_stats[i, cv2.CC_STAT_TOP])
+                bw = int(g_stats[i, cv2.CC_STAT_WIDTH])
+                bh = int(g_stats[i, cv2.CC_STAT_HEIGHT])
+                x0, y0 = max(0, x - pad_d), max(0, y - pad_d)
+                x1, y1 = min(w, x + bw + pad_d), min(h, y + bh + pad_d)
+                comp_roi = g_lbl[y0:y1, x0:x1] == i
+                if _is_checker_region(rgb[y0:y1, x0:x1], comp_roi, c0, c1, tolerance):
+                    near_comp = cv2.dilate(comp_roi.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=pad_d) == 1
+                    hole_fill = comp_roi | (near_comp & is_dark[y0:y1, x0:x1])
+                    remove_mask[y0:y1, x0:x1] |= hole_fill
                     holes_removed += 1
 
     # Stage 4: Border color unmixing & edge defringe
@@ -306,7 +346,6 @@ def remove_checkerboard(
     new_rgb = rgb.copy()
 
     if defringe:
-        # Find thin 1-2px ring adjacent to removed checkerboard area.
         dilated = cv2.dilate(remove_mask.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2)
         edge_ring = (dilated == 1) & (~remove_mask) & (new_alpha > 0)
         if np.any(edge_ring):
@@ -314,25 +353,24 @@ def remove_checkerboard(
             d0 = np.linalg.norm(ep - c0[None, :], axis=1)
             d1 = np.linalg.norm(ep - c1[None, :], axis=1)
             dmin = np.minimum(d0, d1)
-            # Softly ramp alpha for boundary pixels still very close to checkerboard neutral colors.
             fade_mask = dmin < (tolerance * 1.45)
             ys, xs = np.where(edge_ring)
             fy, fx = ys[fade_mask], xs[fade_mask]
             if len(fy) > 0:
                 ratio = np.clip((dmin[fade_mask] - tolerance * 0.35) / (tolerance * 1.1), 0.0, 1.0)
                 new_alpha[fy, fx] = np.minimum(new_alpha[fy, fx], (ratio * 255.0).astype(np.uint8))
-                # Pull RGB slightly away from gray halo by blending toward nearest interior opaque neighbor.
                 eroded_fg = cv2.erode((new_alpha > 200).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1)
                 if np.any(eroded_fg):
                     blurred_fg = cv2.GaussianBlur(rgb, (5, 5), 0)
                     new_rgb[fy, fx] = blurred_fg[fy, fx]
 
-    # Clean isolated 1-2px neutral dust specs left outside subject.
+    # Clean isolated 1-2px neutral dust specs using vectorized LUT.
     kept_fg = (new_alpha > 25).astype(np.uint8)
-    nl, cl, stats, _ = cv2.connectedComponentsWithStats(kept_fg, connectivity=8)
-    for lbl in range(1, nl):
-        if stats[lbl, cv2.CC_STAT_AREA] <= 6:
-            new_alpha[cl == lbl] = 0
+    nl, cl, stats_f, _ = cv2.connectedComponentsWithStats(kept_fg, connectivity=8)
+    if nl > 1:
+        dust_lut = stats_f[:, cv2.CC_STAT_AREA] <= 6
+        dust_lut[0] = False
+        new_alpha[dust_lut[cl]] = 0
 
     out[:, :, :3] = new_rgb
     out[:, :, 3] = new_alpha

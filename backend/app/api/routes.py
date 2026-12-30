@@ -17,16 +17,22 @@ import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.config import INPUT_DIR, MODELS_DIR, OUTPUT_DIR, TEMP_DIR, TRASH_DIR, get_branding
 from app.core.ai_bridge import check_ollama_status
+from app.core.autostart import disable_autostart, enable_autostart, get_autostart_status
+import numpy as np
+from app.core.bg_remove import clear_all_caches, clear_session_cache
+from app.core.smart_select import encode_mask_png_b64, get_smart_select_status, run_smart_select, unload_smart_select_cache
 from app.core.exporter import atomic_write_bytes, create_zip_from_files
-from app.core.hardware import get_system_doctor, list_installed_models
+from app.core.hardware import check_memory_preflight, get_system_doctor, is_valid_onnx_file, list_installed_models
 from app.core.inspect import inspect_image
 from app.core.models_catalog import MODEL_CATALOG, get_model_entry
 from app.core.pipeline import default_recipe, run_gang_sheet_job, run_pipeline
 from app.core.recolor import recolor_svg
+from app.core.win_guard import trim_working_set
+from app.core.worker import cancel_all_jobs, cancel_job, run_pipeline_isolated
 from app.storage.db import (
     clear_history_all,
     delete_preset,
@@ -55,6 +61,9 @@ router = APIRouter(prefix="/api")
 
 # Active WebSocket progress registry (simple in-memory dictionary for localhost)
 JOB_PROGRESS: dict[str, dict[str, Any]] = {}
+# Serialize heavy image jobs so double-clicks or parallel requests never double peak RAM & freeze Windows.
+_PIPELINE_LOCK = asyncio.Lock()
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30 MB per image
 
 
 def _sanitize_filename(name: str) -> str:
@@ -64,6 +73,11 @@ def _sanitize_filename(name: str) -> str:
     if ext not in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif"):
         ext = ".png"
     return f"{stem}{ext}"
+
+
+@router.get("/health")
+async def api_health() -> dict[str, Any]:
+    return {"status": "ok", "app": "OnlyMage"}
 
 
 @router.get("/branding")
@@ -87,7 +101,69 @@ async def api_stats() -> dict[str, Any]:
 async def api_doctor() -> dict[str, Any]:
     doc = get_system_doctor()
     doc["ollama"] = await check_ollama_status()
+    doc["autostart"] = get_autostart_status()
     return doc
+
+
+@router.post("/models/unload")
+async def api_unload_models() -> dict[str, Any]:
+    cancelled = cancel_all_jobs()
+    clear_all_caches()
+    unload_smart_select_cache()
+    trim_working_set()
+    return {"unloaded": True, "cancelled_workers": cancelled}
+
+
+@router.get("/memory/preflight")
+async def api_memory_preflight() -> dict[str, Any]:
+    return check_memory_preflight()
+
+
+@router.get("/jobs/{job_id}/status")
+async def api_job_status(job_id: str) -> dict[str, Any]:
+    info = JOB_PROGRESS.get(job_id)
+    if not info:
+        return {"job_id": job_id, "progress": 0, "message": "", "status": "unknown", "elapsed_ms": 0}
+    started = float(info.get("started_at") or time.time())
+    elapsed_ms = max(0, int(round((time.time() - started) * 1000)))
+    return {
+        "job_id": job_id,
+        "progress": int(info.get("progress", 0)),
+        "message": str(info.get("message", "")),
+        "status": str(info.get("status", "running")),
+        "elapsed_ms": elapsed_ms,
+        "memory_status": str(info.get("memory_status", "safe")),
+    }
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def api_cancel_job(job_id: str) -> dict[str, Any]:
+    ok = cancel_job(job_id)
+    if ok:
+        prev = JOB_PROGRESS.get(job_id) or {}
+        JOB_PROGRESS[job_id] = {**prev, "progress": 0, "message": "Dibatalkan pengguna.", "status": "cancelled"}
+    return {"cancelled": ok, "job_id": job_id}
+
+
+class AutostartRequest(BaseModel):
+    enabled: bool
+    open_browser: bool = True
+    port: int = 8000
+
+
+@router.get("/autostart")
+async def api_get_autostart() -> dict[str, Any]:
+    return get_autostart_status()
+
+
+@router.post("/autostart")
+async def api_set_autostart(req: AutostartRequest) -> dict[str, Any]:
+    try:
+        if req.enabled:
+            return enable_autostart(open_browser=req.open_browser, port=req.port)
+        return disable_autostart()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Gagal mengubah auto-startup: {exc}")
 
 
 @router.get("/recipe/default")
@@ -110,7 +186,12 @@ async def api_upload(
         dest = dest_dir / safe
         if dest.exists():
             dest = dest_dir / f"{Path(safe).stem}_{uuid.uuid4().hex[:4]}{Path(safe).suffix}"
-        data = await f.read()
+        data = await f.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File {safe} terlalu besar (> 30 MB). Perkecil dulu agar komputer tidak hang.",
+            )
         atomic_write_bytes(dest, data)
         rel = dest.relative_to(INPUT_DIR).as_posix()
         saved.append({"filename": dest.name, "rel_path": rel, "size_bytes": len(data)})
@@ -125,8 +206,9 @@ async def api_inspect(rel_path: str = Form(...), scope: str = Form("input")) -> 
         raise HTTPException(status_code=400, detail=str(exc))
     if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail="File tidak ditemukan.")
-    img = Image.open(path)
-    return inspect_image(img, file_size_bytes=path.stat().st_size)
+    with Image.open(path) as raw_img:
+        img = ImageOps.exif_transpose(raw_img)
+        return inspect_image(img, file_size_bytes=path.stat().st_size)
 
 
 class ApplyRequest(BaseModel):
@@ -134,6 +216,7 @@ class ApplyRequest(BaseModel):
     rel_path: str
     recipe: dict[str, Any] = Field(default_factory=dict)
     output_folder: str = "_umum"
+    job_id: str | None = None
 
 
 @router.post("/apply")
@@ -145,21 +228,38 @@ async def api_apply(req: ApplyRequest) -> dict[str, Any]:
     if not input_path.exists() or not input_path.is_file():
         raise HTTPException(status_code=404, detail="File input tidak ditemukan.")
 
-    job_id = uuid.uuid4().hex[:10]
-    JOB_PROGRESS[job_id] = {"progress": 0, "message": "Memulai...", "status": "running"}
-    upsert_job(job_id, "apply", "running", total=1, completed=0, progress=0, message="Memulai...", payload={"rel_path": req.rel_path})
+    job_id = re.sub(r"[^A-Za-z0-9_-]+", "", req.job_id or "")[:24] or uuid.uuid4().hex[:10]
+    started_ts = time.time()
+    pf_mem = check_memory_preflight(req.recipe)
+    mem_status = str(pf_mem.get("status", "safe"))
+    JOB_PROGRESS[job_id] = {
+        "progress": 2,
+        "message": "Memeriksa memori & menunggu giliran aman...",
+        "status": "running",
+        "started_at": started_ts,
+        "memory_status": mem_status,
+    }
+    upsert_job(job_id, "apply", "running", total=1, completed=0, progress=2, message="Memulai...", payload={"rel_path": req.rel_path})
 
     def cb(pct: int, msg: str) -> None:
-        JOB_PROGRESS[job_id] = {"progress": pct, "message": msg, "status": "running"}
+        JOB_PROGRESS[job_id] = {
+            "progress": pct,
+            "message": msg,
+            "status": "running",
+            "started_at": started_ts,
+            "memory_status": mem_status,
+        }
 
     try:
-        result = await asyncio.to_thread(
-            run_pipeline,
-            input_path,
-            req.recipe,
-            req.output_folder,
-            cb,
-        )
+        async with _PIPELINE_LOCK:
+            result = await asyncio.to_thread(
+                run_pipeline_isolated,
+                input_path,
+                req.recipe,
+                req.output_folder,
+                cb,
+                job_id,
+            )
         save_run(result, input_rel_path=req.rel_path)
         JOB_PROGRESS[job_id] = {"progress": 100, "message": "Selesai!", "status": "done"}
         upsert_job(job_id, "apply", "done", total=1, completed=1, progress=100, message="Selesai!", result={"run_id": result["run_id"]})
@@ -244,26 +344,27 @@ async def api_batch(req: BatchRequest) -> dict[str, Any]:
     cutout_paths: list[Path] = []
     errors: list[str] = []
 
-    for idx, rel in enumerate(req.rel_paths, start=1):
-        try:
-            in_p = resolve_safe_path("input", rel)
-            if not in_p.exists():
-                errors.append(f"{rel}: tidak ditemukan")
-                continue
-            res = await asyncio.to_thread(run_pipeline, in_p, req.recipe, req.output_folder, None)
-            save_run(res, input_rel_path=rel)
-            results.append(res)
-            if res["outputs"]:
-                cutout_paths.append(Path(res["outputs"][0]["path"]))
-        except Exception as exc:
-            errors.append(f"{rel}: {exc}")
-        pct = int(round((idx / total) * 100))
-        upsert_job(job_id, "batch", "running", total=total, completed=idx, progress=pct, message=f"{idx}/{total} selesai")
+    async with _PIPELINE_LOCK:
+        for idx, rel in enumerate(req.rel_paths, start=1):
+            try:
+                in_p = resolve_safe_path("input", rel)
+                if not in_p.exists():
+                    errors.append(f"{rel}: tidak ditemukan")
+                    continue
+                res = await asyncio.to_thread(run_pipeline, in_p, req.recipe, req.output_folder, None)
+                save_run(res, input_rel_path=rel)
+                results.append(res)
+                if res["outputs"]:
+                    cutout_paths.append(Path(res["outputs"][0]["path"]))
+            except Exception as exc:
+                errors.append(f"{rel}: {exc}")
+            pct = int(round((idx / total) * 100))
+            upsert_job(job_id, "batch", "running", total=total, completed=idx, progress=pct, message=f"{idx}/{total} selesai")
 
-    gang_info = None
-    if req.gang_sheet and cutout_paths:
-        dpi = int(req.recipe.get("finishing", {}).get("dpi", 300) or 300)
-        gang_info = await asyncio.to_thread(run_gang_sheet_job, cutout_paths, req.paper, dpi)
+        gang_info = None
+        if req.gang_sheet and cutout_paths:
+            dpi = int(req.recipe.get("finishing", {}).get("dpi", 300) or 300)
+            gang_info = await asyncio.to_thread(run_gang_sheet_job, cutout_paths, req.paper, dpi)
 
     upsert_job(job_id, "batch", "done", total=total, completed=len(results), progress=100, message="Batch selesai!", result={"count": len(results)})
     return {"job_id": job_id, "processed": len(results), "results": results, "gang_sheet": gang_info, "errors": errors}
@@ -277,7 +378,7 @@ class ArenaRequest(BaseModel):
 
 @router.post("/arena")
 async def api_arena(req: ArenaRequest) -> dict[str, Any]:
-    """Compare multiple cutout configurations side-by-side."""
+    """Compare distinct installed cutout configurations side-by-side without piling models in RAM."""
     try:
         input_path = resolve_safe_path(req.scope, req.rel_path)
     except ValueError as exc:
@@ -285,28 +386,41 @@ async def api_arena(req: ArenaRequest) -> dict[str, Any]:
     if not input_path.exists():
         raise HTTPException(status_code=404, detail="File tidak ditemukan.")
 
-    cards: list[dict[str, Any]] = []
+    installed_ids = {m["id"] for m in list_installed_models()}
+    run_list: list[str] = []
     for mid in req.models[:4]:
-        rec = default_recipe()
         if mid == "anti_checkerboard":
-            rec["background"]["anti_checkerboard"] = True
-            rec["background"]["ai_cutout"] = False
-        else:
-            rec["background"]["anti_checkerboard"] = False
-            rec["background"]["ai_cutout"] = True
-            rec["background"]["model"] = mid
-        res = await asyncio.to_thread(run_pipeline, input_path, rec, "_arena", None)
-        cards.append(
-            {
-                "label": mid,
-                "run_id": res["run_id"],
-                "thumb_after": res["thumb_after"],
-                "preview_rel_path": res["outputs"][0]["rel_path"] if res["outputs"] else "",
-                "qa_score": res["qa"]["score"],
-                "duration_ms": res["duration_ms"],
-                "engine_used": res["details"].get("bg_remove", {}).get("engine_used", mid),
-            }
-        )
+            run_list.append(mid)
+        elif mid in installed_ids:
+            run_list.append(mid)
+    # Always allow at least 1 fallback card if no AI model is installed yet.
+    if not any(m != "anti_checkerboard" for m in run_list):
+        run_list.append("auto")
+
+    cards: list[dict[str, Any]] = []
+    async with _PIPELINE_LOCK:
+        for mid in run_list:
+            rec = default_recipe()
+            if mid == "anti_checkerboard":
+                rec["background"]["anti_checkerboard"] = True
+                rec["background"]["ai_cutout"] = False
+            else:
+                rec["background"]["anti_checkerboard"] = False
+                rec["background"]["ai_cutout"] = True
+                rec["background"]["model"] = mid
+            res = await asyncio.to_thread(run_pipeline, input_path, rec, "_arena", None)
+            clear_session_cache()
+            cards.append(
+                {
+                    "label": mid,
+                    "run_id": res["run_id"],
+                    "thumb_after": res["thumb_after"],
+                    "preview_rel_path": res["outputs"][0]["rel_path"] if res["outputs"] else "",
+                    "qa_score": res["qa"]["score"],
+                    "duration_ms": res["duration_ms"],
+                    "engine_used": res["details"].get("bg_remove", {}).get("engine_used", mid),
+                }
+            )
     return {"cards": cards}
 
 
@@ -563,7 +677,78 @@ async def api_models() -> dict[str, Any]:
         m["local_size_mb"] = installed[entry["id"]]["size_mb"] if entry["id"] in installed else 0
         catalog.append(m)
     custom = [v for k, v in installed.items() if v["custom"]]
-    return {"catalog": catalog, "custom": custom}
+    pro_ids = {"isnet-general-use", "birefnet-general-lite", "birefnet-general", "ben2-base", "bria-rmbg-2.0"}
+    has_pro_model = any(mid in installed for mid in pro_ids) or bool(custom)
+    return {"catalog": catalog, "custom": custom, "has_pro_model": has_pro_model}
+
+
+@router.post("/touchup/save")
+async def api_touchup_save(
+    rel_path: str = Form(...),
+    scope: str = Form("output"),
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    """Save a Magic Wand / Eraser / Restore Brush edited PNG back into the output folder atomically."""
+    try:
+        dest = resolve_safe_path(scope, rel_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not dest.parent.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Ukuran gambar terlalu besar (> 30 MB).")
+    # Validate valid PNG bytes before overwriting.
+    try:
+        with Image.open(io.BytesIO(data)) as check_img:
+            rgba = check_img.convert("RGBA")
+            w, h = rgba.size
+    except Exception:
+        raise HTTPException(status_code=400, detail="Data PNG hasil touch-up tidak valid.")
+    atomic_write_bytes(dest, data)
+    return {"saved": True, "rel_path": rel_path, "size_bytes": len(data), "width": w, "height": h}
+
+
+class SmartSelectPoint(BaseModel):
+    x: float
+    y: float
+    label: int = 1  # 1 = foreground (+), 0 = background (-)
+
+
+class SmartSelectRequest(BaseModel):
+    rel_path: str
+    scope: str = "output"
+    points: list[SmartSelectPoint]
+
+
+@router.get("/touchup/smart-select/status")
+async def api_smart_select_status() -> dict[str, Any]:
+    return get_smart_select_status()
+
+
+@router.post("/touchup/smart-select")
+async def api_smart_select(req: SmartSelectRequest) -> dict[str, Any]:
+    if not req.points:
+        raise HTTPException(status_code=400, detail="Minimal 1 titik klik diperlukan untuk Smart Select.")
+    try:
+        src_path = resolve_safe_path(req.scope, req.rel_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not src_path.is_file():
+        raise HTTPException(status_code=404, detail="Gambar tidak ditemukan.")
+    try:
+        with Image.open(src_path) as im:
+            rgba = np.array(im.convert("RGBA"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Gagal membaca file gambar untuk Smart Select.")
+    pts = [{"x": pt.x, "y": pt.y, "label": pt.label} for pt in req.points]
+    mask, info = run_smart_select(rgba, pts)
+    return {
+        "mask_data_url": encode_mask_png_b64(mask),
+        "width": int(mask.shape[1]),
+        "height": int(mask.shape[0]),
+        **info,
+    }
 
 
 class DownloadModelRequest(BaseModel):
@@ -579,12 +764,15 @@ async def api_download_model(req: DownloadModelRequest) -> dict[str, Any]:
     dest = MODELS_DIR / entry["filename"]
     tmp = dest.with_suffix(".onnx.tmp")
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=300.0) as client:
+        timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=15.0)
+        async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
             async with client.stream("GET", entry["url"]) as r:
                 r.raise_for_status()
                 with open(tmp, "wb") as f:
                     async for chunk in r.aiter_bytes(chunk_size=1024 * 256):
                         f.write(chunk)
+        if not is_valid_onnx_file(tmp):
+            raise RuntimeError("File model yang diunduh tidak valid atau terpotong.")
         tmp.replace(dest)
     except Exception as exc:
         if tmp.exists():
@@ -599,7 +787,114 @@ async def api_delete_model(model_id: str) -> dict[str, Any]:
     if not entry:
         raise HTTPException(status_code=404, detail="Model tidak ditemukan.")
     dest = MODELS_DIR / entry["filename"]
+    clear_session_cache(dest)
     if dest.exists():
         dest.unlink()
         return {"deleted": True}
     return {"deleted": False}
+
+
+class VectorPreviewRequest(BaseModel):
+    rel_path: str
+    scope: str = "output"
+    engine: str = "vtracer"
+    preset: str = "logo_flat"
+    hierarchical: str = "stacked"
+    curve_mode: str = "spline"
+    n_colors: int | None = 8
+    color_precision: int | None = 6
+    layer_difference: int | None = 24
+    corner_threshold: int | None = 55
+    length_threshold: float | None = 4.0
+    splice_threshold: int | None = 45
+    despeckle_px: int = 8
+    sharp_typography: bool = True
+    edge_snap: bool = True
+    geometric_snap: bool = True
+    supersample_2x: bool = True
+    group_by_color: bool = True
+    seam_seal: bool = False
+    tight_crop: bool = False
+    line_art: bool = False
+    optimize: bool = True
+
+
+@router.post("/vector/preview")
+async def api_vector_preview(req: VectorPreviewRequest) -> dict[str, Any]:
+    """Fast, memory-capped interactive Vector Playground preview (inspired by vectorizer-playground)."""
+    from app.core.vectorize import vectorize_image
+
+    try:
+        src_path = resolve_safe_path(req.scope, req.rel_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not src_path.is_file():
+        raise HTTPException(status_code=404, detail="Gambar tidak ditemukan.")
+
+    t0 = time.perf_counter()
+    try:
+        with Image.open(src_path) as im:
+            rgba = np.array(ImageOps.exif_transpose(im).convert("RGBA"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Gagal membaca gambar untuk Vector Playground.")
+
+    def _run() -> tuple[str, dict[str, Any]]:
+        return vectorize_image(
+            rgba,
+            engine=req.engine,
+            preset=req.preset,
+            sharp_typography=req.sharp_typography,
+            line_art_mode=req.line_art,
+            despeckle_px=req.despeckle_px,
+            optimize=req.optimize,
+            hierarchical=req.hierarchical,
+            pre_clean=True,
+            upscale_small=True,
+            edge_snap=req.edge_snap,
+            n_colors=req.n_colors,
+            color_precision=req.color_precision,
+            layer_difference=req.layer_difference,
+            corner_threshold=req.corner_threshold,
+            length_threshold=req.length_threshold,
+            splice_threshold=req.splice_threshold,
+            curve_mode=req.curve_mode,
+            max_work_side=1280,
+            geometric_snap=req.geometric_snap,
+            supersample_2x=req.supersample_2x,
+            group_by_color=req.group_by_color,
+            seam_seal=req.seam_seal,
+            tight_crop=req.tight_crop,
+        )
+
+    async with _PIPELINE_LOCK:
+        svg_text, info = await asyncio.to_thread(_run)
+    trim_working_set()
+    duration_ms = int(round((time.perf_counter() - t0) * 1000))
+    return {"svg": svg_text, "duration_ms": duration_ms, **info}
+
+
+class VectorSaveRequest(BaseModel):
+    rel_path: str
+    scope: str = "output"
+    svg: str
+
+
+@router.post("/vector/save")
+async def api_vector_save(req: VectorSaveRequest) -> dict[str, Any]:
+    """Save a live-tuned Vector Playground SVG atomically alongside the output image."""
+    if not req.svg or "<svg" not in req.svg.lower():
+        raise HTTPException(status_code=400, detail="Konten SVG tidak valid.")
+    try:
+        src_path = resolve_safe_path(req.scope, req.rel_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if req.scope == "output":
+        dest = src_path.with_name(f"{src_path.stem}_playground.svg")
+    else:
+        out_dir = OUTPUT_DIR / "_vector_playground"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dest = out_dir / f"{src_path.stem}_vector.svg"
+    data = req.svg.encode("utf-8")
+    atomic_write_bytes(dest, data)
+    rel = dest.relative_to(OUTPUT_DIR).as_posix()
+    return {"saved": True, "filename": dest.name, "rel_path": rel, "size_bytes": len(data)}

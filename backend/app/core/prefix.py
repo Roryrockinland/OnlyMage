@@ -95,15 +95,22 @@ def moire_clean(rgba: np.ndarray) -> np.ndarray:
 def extract_signature_paper(rgba: np.ndarray, threshold_offset: int = 16) -> np.ndarray:
     """
     Scan signature/stamp from paper photo:
-    Flatten uneven lighting/shadows with large morphological background estimation,
+    Flatten uneven lighting/shadows with fast downsampled background estimation,
     remove paper background cleanly, preserve crisp ink alpha.
     """
     rgb = rgba[:, :, :3]
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    h, w = gray.shape[:2]
 
-    # Estimate uneven paper illumination with large Gaussian/dilation blur.
-    k = max(25, (min(gray.shape[:2]) // 10) | 1)
-    bg = cv2.GaussianBlur(gray, (k, k), 0)
+    # Estimate uneven paper illumination on a downsampled copy (fast even on 12MP photos!).
+    k = max(25, (min(h, w) // 10) | 1)
+    if max(h, w) > 512:
+        sc = 512.0 / max(h, w)
+        small = cv2.resize(gray, (max(32, int(round(w * sc))), max(32, int(round(h * sc)))), interpolation=cv2.INTER_AREA)
+        sk = max(15, int(round(k * sc)) | 1)
+        bg = cv2.resize(cv2.GaussianBlur(small, (sk, sk), 0), (w, h), interpolation=cv2.INTER_LINEAR)
+    else:
+        bg = cv2.GaussianBlur(gray, (k, k), 0)
     normalized = np.clip((gray.astype(np.float32) / np.maximum(bg.astype(np.float32), 1.0)) * 255.0, 0, 255).astype(np.uint8)
 
     # Compute soft ink alpha: dark strokes become opaque, bright paper becomes transparent.
@@ -113,12 +120,13 @@ def extract_signature_paper(rgba: np.ndarray, threshold_offset: int = 16) -> np.
     alpha = np.clip((cutoff - normalized.astype(np.float32)) / soft_range, 0.0, 1.0)
     alpha_u8 = (alpha * 255.0).astype(np.uint8)
 
-    # Suppress tiny specks of paper dust.
+    # Suppress tiny specks of paper dust via vectorized LUT.
     mask = (alpha_u8 > 25).astype(np.uint8)
     nl, cl, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    for i in range(1, nl):
-        if stats[i, cv2.CC_STAT_AREA] < 8:
-            alpha_u8[cl == i] = 0
+    if nl > 1:
+        dust_lut = stats[:, cv2.CC_STAT_AREA] < 8
+        dust_lut[0] = False
+        alpha_u8[dust_lut[cl]] = 0
 
     out = np.zeros_like(rgba)
     out[:, :, :3] = rgb

@@ -19,6 +19,14 @@ export const api = {
   branding: () => req<BrandingInfo>('/api/branding'),
   stats: () => req<{ storage: Record<string, number>; history_count: number; interrupted_jobs: unknown[] }>('/api/stats'),
   doctor: () => req<Record<string, unknown>>('/api/doctor'),
+  autostartStatus: () =>
+    req<{ enabled: boolean; supported: boolean; platform: string; mechanism: string; target: string; open_browser_on_startup: boolean }>('/api/autostart'),
+  setAutostart: (enabled: boolean, open_browser = false, port = 8000) =>
+    req<{ enabled: boolean; supported: boolean; platform: string; mechanism: string; target: string; open_browser_on_startup: boolean }>('/api/autostart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, open_browser, port }),
+    }),
   upload: async (files: File[], folder = '_umum') => {
     const fd = new FormData()
     files.forEach((f) => fd.append('files', f))
@@ -34,11 +42,28 @@ export const api = {
     fd.append('scope', scope)
     return req<Record<string, unknown>>('/api/inspect', { method: 'POST', body: fd })
   },
-  apply: (rel_path: string, recipe: Recipe, scope = 'input', output_folder = '_umum') =>
+  unloadModels: () => req<{ unloaded: boolean; cancelled_workers: number }>('/api/models/unload', { method: 'POST' }),
+  cancelJob: (job_id: string) => req<{ cancelled: boolean; job_id: string }>(`/api/jobs/${encodeURIComponent(job_id)}/cancel`, { method: 'POST' }),
+  jobStatus: (job_id: string) =>
+    req<{ job_id: string; progress: number; message: string; status: string; elapsed_ms: number; memory_status?: string }>(`/api/jobs/${encodeURIComponent(job_id)}/status`),
+  memoryPreflight: () =>
+    req<{
+      status: 'safe' | 'tight' | 'critical'
+      ram_total_mb: number
+      ram_available_mb: number
+      ram_budget_mb: number
+      vram_available: boolean
+      vram_free_mb: number
+      vram_total_mb: number
+      vram_budget_mb: number
+      recommended_max_side: number
+      warnings: string[]
+    }>('/api/memory/preflight'),
+  apply: (rel_path: string, recipe: Recipe, scope = 'input', output_folder = '_umum', job_id?: string) =>
     req<RunResult>('/api/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scope, rel_path, recipe, output_folder }),
+      body: JSON.stringify({ scope, rel_path, recipe, output_folder, job_id }),
     }),
   arena: (rel_path: string, models: string[], scope = 'input') =>
     req<{ cards: { label: string; thumb_after: string; preview_rel_path: string; qa_score: number; duration_ms: number; engine_used: string }[] }>('/api/arena', {
@@ -102,7 +127,25 @@ export const api = {
       body: JSON.stringify({ name, description, recipe }),
     }),
   deletePreset: (id: string) => req(`/api/presets/${id}`, { method: 'DELETE' }),
-  models: () => req<{ catalog: Record<string, unknown>[]; custom: Record<string, unknown>[] }>('/api/models'),
+  models: () => req<{ catalog: Record<string, unknown>[]; custom: Record<string, unknown>[]; has_pro_model?: boolean }>('/api/models'),
+  saveTouchup: async (rel_path: string, blob: Blob, scope = 'output') => {
+    const fd = new FormData()
+    fd.append('scope', scope)
+    fd.append('rel_path', rel_path)
+    fd.append('file', blob, 'touchup.png')
+    return req<{ saved: boolean; rel_path: string; size_bytes: number; width: number; height: number }>('/api/touchup/save', {
+      method: 'POST',
+      body: fd,
+    })
+  },
+  smartSelectStatus: () =>
+    req<{ available: boolean; engine: string; onnx_ready: boolean; model_files: string[] }>('/api/touchup/smart-select/status'),
+  smartSelect: (rel_path: string, points: { x: number; y: number; label: 0 | 1 }[], scope = 'output') =>
+    req<{ mask_data_url: string; width: number; height: number; engine_used: string; onnx_used: boolean; selected_ratio: number }>('/api/touchup/smart-select', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope, rel_path, points }),
+    }),
   downloadModel: (model_id: string) =>
     req('/api/models/download', {
       method: 'POST',
@@ -115,6 +158,58 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rel_path, color_map }),
+    }),
+  vectorPreview: (
+    payload: {
+      rel_path: string
+      scope: string
+      engine: string
+      preset: string
+      hierarchical: 'stacked' | 'cutout'
+      curve_mode: 'spline' | 'polygon'
+      n_colors: number | null
+      color_precision: number
+      layer_difference: number
+      corner_threshold: number
+      despeckle_px: number
+      sharp_typography: boolean
+      edge_snap: boolean
+      geometric_snap?: boolean
+      supersample_2x?: boolean
+      group_by_color?: boolean
+      seam_seal?: boolean
+      tight_crop?: boolean
+      line_art: boolean
+    },
+    signal?: AbortSignal
+  ) =>
+    req<{
+      svg: string
+      duration_ms: number
+      path_count: number
+      node_count: number
+      size_bytes: number
+      backdrop_stripped?: boolean
+      supersampled_2x?: boolean
+      lines_flattened?: number
+      corners_sharpened?: number
+      axes_snapped?: number
+      circles_fitted?: number
+      color_groups?: number
+      cropped_tight?: boolean
+      palette?: { color: string; count: number }[]
+      engine_used: string
+    }>('/api/vector/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  vectorSave: (rel_path: string, svg: string, scope = 'output') =>
+    req<{ saved: boolean; filename: string; rel_path: string; size_bytes: number }>('/api/vector/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rel_path, scope, svg }),
     }),
   downloadZip: async (scope: 'input' | 'output', rel_paths: string[], zip_name = 'onlymage_export.zip') => {
     const res = await fetch('/api/export/zip', {

@@ -28,7 +28,16 @@ export interface Recipe {
     ai_cutout: boolean
     model: string
     alpha_matting: boolean
+    alpha_floor: number
+    alpha_ceil: number
+    edge_choke_px: number
+    unwhite: boolean
     defringe: boolean
+    tta_flip?: boolean
+    white_remove_mode: 'off' | 'outer_and_gaps' | 'all'
+    white_color: string
+    white_tolerance: number
+    white_softness: number
     neon_glow: boolean
     neon_cutoff: number
     neon_gamma: number
@@ -48,7 +57,10 @@ export interface Recipe {
     enabled: boolean
     engine: string
     preset: string
+    hierarchical?: 'stacked' | 'cutout'
     sharp_typography: boolean
+    pre_clean?: boolean
+    upscale_small?: boolean
     line_art: boolean
     despeckle_px: number
   }
@@ -179,7 +191,16 @@ export const DEFAULT_RECIPE: Recipe = {
     ai_cutout: true,
     model: 'auto',
     alpha_matting: true,
+    alpha_floor: 12,
+    alpha_ceil: 242,
+    edge_choke_px: 0,
+    unwhite: true,
     defringe: true,
+    tta_flip: false,
+    white_remove_mode: 'off',
+    white_color: '#FFFFFF',
+    white_tolerance: 28,
+    white_softness: 22,
     neon_glow: false,
     neon_cutoff: 18,
     neon_gamma: 0.85,
@@ -189,7 +210,7 @@ export const DEFAULT_RECIPE: Recipe = {
     chroma_tolerance: 48,
   },
   enhance: { auto_split: false, make_hd: false, upscale_engine: 'auto', scale: 2, face_restore: false },
-  vectorize: { enabled: false, engine: 'vtracer', preset: 'logo_flat', sharp_typography: true, line_art: false, despeckle_px: 8 },
+  vectorize: { enabled: false, engine: 'vtracer', preset: 'logo_flat', hierarchical: 'stacked', sharp_typography: true, pre_clean: true, upscale_small: true, line_art: false, despeckle_px: 8 },
   finishing: {
     auto_trim: true,
     margin_px: 12,
