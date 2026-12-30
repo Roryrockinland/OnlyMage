@@ -29,7 +29,9 @@ if (Test-Path "package-lock.json") {
 } else {
     npm install --no-audit --no-fund
 }
+if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
 npm run build
+if ($LASTEXITCODE -ne 0) { throw "npm run build failed with exit code $LASTEXITCODE" }
 Pop-Location
 
 Write-Host "==> [3/6] Downloading Python $PythonVersion Embeddable (win-amd64)..." -ForegroundColor Green
@@ -39,25 +41,30 @@ Invoke-WebRequest -Uri $PyZipUrl -OutFile $PyZip -UseBasicParsing
 Expand-Archive -Path $PyZip -DestinationPath $PyDir -Force
 Remove-Item -Force $PyZip
 
-# Enable site-packages and add ..\backend to python312._pth
+# Enable site-packages and add ..\backend to python312._pth (must be ONE entry per line!)
 $PthFile = Get-ChildItem -Path $PyDir -Filter "python*._pth" | Select-Object -First 1
 if (-not $PthFile) { throw "Cannot find python*._pth in $PyDir" }
-$PthContent = @(
-    $PthFile.BaseName + ".zip",
-    ".",
-    "..\backend",
-    "Lib\site-packages",
+$ZipEntry = "$($PthFile.BaseName).zip"
+[string[]]$PthLines = @(
+    $ZipEntry
+    "."
+    "..\backend"
+    "Lib\site-packages"
     "import site"
-) -join "`r`n"
-Set-Content -Path $PthFile.FullName -Value $PthContent -Encoding ASCII
+)
+[System.IO.File]::WriteAllLines($PthFile.FullName, $PthLines, [System.Text.Encoding]::ASCII)
+Write-Host "Wrote $($PthFile.Name):" -ForegroundColor DarkGray
+Get-Content $PthFile.FullName
 
 Write-Host "==> [4/6] Installing pip & prebuilt wheels from requirements.txt..." -ForegroundColor Green
 $GetPip = Join-Path $DistRoot "get-pip.py"
 Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile $GetPip -UseBasicParsing
 & (Join-Path $PyDir "python.exe") $GetPip --no-warn-script-location
+if ($LASTEXITCODE -ne 0) { throw "get-pip.py failed with exit code $LASTEXITCODE" }
 Remove-Item -Force $GetPip
 
 & (Join-Path $PyDir "python.exe") -m pip install --no-cache-dir --prefer-binary --no-warn-script-location -r (Join-Path $Root "requirements.txt")
+if ($LASTEXITCODE -ne 0) { throw "pip install failed with exit code $LASTEXITCODE" }
 
 Write-Host "==> [5/6] Copying application files..." -ForegroundColor Green
 Copy-Item (Join-Path $Root "BRANDING.json"), (Join-Path $Root "LICENSE"), (Join-Path $Root "README.md"), (Join-Path $Root "README.en.md"), (Join-Path $Root "requirements.txt") -Destination $Stage
@@ -77,6 +84,7 @@ if (Test-Path (Join-Path $Stage "backend\tests")) {
 if (-not $SkipModel) {
     Write-Host "==> [5b/6] Downloading lightweight default model (u2netp ~4.6 MB)..." -ForegroundColor Green
     & (Join-Path $PyDir "python.exe") (Join-Path $Stage "scripts\download_models.py") --profile lite
+    if ($LASTEXITCODE -ne 0) { throw "download_models.py failed with exit code $LASTEXITCODE" }
 }
 
 Write-Host "==> [6/6] Creating portable archive $ZipOut ..." -ForegroundColor Green
