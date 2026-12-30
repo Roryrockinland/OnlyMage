@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api'
 import { DEFAULT_RECIPE, formatBytes, type Recipe, type RunResult } from '../types'
+import { TouchupCanvas } from './TouchupCanvas'
 
 interface Props {
   lang: 'id' | 'en'
@@ -68,12 +69,13 @@ export const StudioPage: React.FC<Props> = ({
   const [progressMsg, setProgressMsg] = useState('')
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  const liveTimerRef = useRef<number | null>(null)
   const [result, setResult] = useState<RunResult | null>(null)
   const [splitPct, setSplitPct] = useState(50)
   const [zoom, setZoom] = useState(1)
   const [previewBg, setPreviewBg] = useState('checker')
   const [showHeatmap, setShowHeatmap] = useState(false)
-  const [viewMode, setViewMode] = useState<'compare' | 'arena' | 'mockup'>('compare')
+  const [viewMode, setViewMode] = useState<'compare' | 'arena' | 'mockup' | 'touchup'>('compare')
   const [arenaCards, setArenaCards] = useState<{ label: string; thumb_after: string; preview_rel_path: string; qa_score: number; duration_ms: number; engine_used: string }[]>([])
   const [mockupBg, setMockupBg] = useState<'shirt-black' | 'shirt-white' | 'sticker' | 'navbar'>('shirt-black')
   const [presetName, setPresetName] = useState('')
@@ -81,12 +83,23 @@ export const StudioPage: React.FC<Props> = ({
   const [svgRecolorMap, setSvgRecolorMap] = useState<Record<string, string>>({})
   const [snapshots, setSnapshots] = useState<{ label: string; res: RunResult }[]>([])
   const [censorDrawStart, setCensorDrawStart] = useState<{ x: number; y: number } | null>(null)
+  const [hasProModel, setHasProModel] = useState<boolean | null>(null)
+  const [downloadingPro, setDownloadingPro] = useState<string | null>(null)
+  const [touchupUrlOverride, setTouchupUrlOverride] = useState<string | null>(null)
   const stageImgRef = useRef<HTMLImageElement>(null)
 
   const t = (idText: string, enText: string) => (lang === 'id' ? idText : enText)
 
   useEffect(() => {
+    api
+      .models()
+      .then((res) => setHasProModel(Boolean(res.has_pro_model)))
+      .catch(() => setHasProModel(null))
+  }, [])
+
+  useEffect(() => {
     if (!activeFile) return
+    setTouchupUrlOverride(null)
     api
       .inspect(activeFile.rel_path, activeFile.scope)
       .then((info) => {
@@ -137,6 +150,19 @@ export const StudioPage: React.FC<Props> = ({
       base.vectorize.engine = 'potrace'
       base.vectorize.preset = 'bw_sketch'
       base.export.formats = ['png', 'svg']
+    } else if (mode === 'dtf_no_white') {
+      base.background.anti_checkerboard = false
+      base.background.ai_cutout = true
+      base.background.white_remove_mode = 'all'
+      base.background.white_color = '#FFFFFF'
+      base.background.white_tolerance = 32
+      base.background.white_softness = 22
+      base.background.edge_choke_px = 0.5
+      base.background.unwhite = true
+      base.background.defringe = true
+      base.finishing.auto_trim = true
+      base.finishing.dpi = 300
+      base.export.formats = ['png', 'svg', 'psd']
     } else if (mode === 'sticker_dtf') {
       base.finishing.sticker_border = true
       base.finishing.sticker_cutline = true
@@ -185,6 +211,7 @@ export const StudioPage: React.FC<Props> = ({
     next.background.anti_checkerboard = Boolean(rec.anti_checkerboard)
     next.background.ai_cutout = Boolean(rec.ai_cutout)
     next.background.neon_glow = Boolean(rec.neon_glow)
+    next.background.white_remove_mode = (rec.white_remove_mode || 'off') as Recipe['background']['white_remove_mode']
     next.pre_fix.signature_mode = Boolean(rec.signature_mode)
     next.pre_fix.doc_scan = Boolean(rec.doc_scan)
     next.enhance.make_hd = Boolean(rec.make_hd)
@@ -249,14 +276,16 @@ export const StudioPage: React.FC<Props> = ({
     }
   }
 
-  const handleApply = async () => {
+  const handleApply = async (recipeOverride?: Recipe) => {
     if (!activeFile) {
       notify(t('Upload atau pilih gambar dulu.', 'Upload or pick an image first.'), 'err')
       return
     }
+    const useRecipe = recipeOverride || recipe
     const jid = `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     try {
       setBusy(true)
+      setTouchupUrlOverride(null)
       setActiveJobId(jid)
       setProgressPct(4)
       setProgressMsg(t('Menyiapkan worker aman...', 'Starting isolated worker...'))
@@ -277,10 +306,10 @@ export const StudioPage: React.FC<Props> = ({
       } catch {
         // WebSocket optional; REST response still completes normally.
       }
-      const res = await api.apply(activeFile.rel_path, recipe, activeFile.scope, '_umum', jid)
+      const res = await api.apply(activeFile.rel_path, useRecipe, activeFile.scope, '_umum', jid)
       setResult(res)
       setSnapshots((prev) => [{ label: `v${prev.length + 1}`, res }, ...prev].slice(0, 4))
-      setViewMode('compare')
+      if (viewMode === 'arena' || viewMode === 'touchup') setViewMode('compare')
       setSvgRecolorMap({})
       onRunComplete(res)
       notify(t(`Selesai! Skor Auto-QA: ${res.qa.score}/100`, `Done! Auto-QA Score: ${res.qa.score}/100`))
@@ -292,6 +321,66 @@ export const StudioPage: React.FC<Props> = ({
       setBusy(false)
       setProgressPct(0)
       setProgressMsg('')
+    }
+  }
+
+  // Live instant re-apply when adjusting white/edge sliders after a mask is already cached (~100ms).
+  const scheduleLiveApply = (nextRecipe: Recipe) => {
+    setRecipe(nextRecipe)
+    if (!activeFile || !result || busy) return
+    if (liveTimerRef.current) window.clearTimeout(liveTimerRef.current)
+    liveTimerRef.current = window.setTimeout(() => {
+      handleApply(nextRecipe)
+    }, 380)
+  }
+
+  const handleQuickWhiteMode = (mode: 'outer_and_gaps' | 'all') => {
+    const next: Recipe = {
+      ...recipe,
+      background: {
+        ...recipe.background,
+        ai_cutout: true,
+        white_remove_mode: mode,
+        white_color: '#FFFFFF',
+        white_tolerance: mode === 'all' ? 32 : 28,
+        white_softness: 22,
+        edge_choke_px: mode === 'all' ? Math.max(0.5, recipe.background.edge_choke_px) : recipe.background.edge_choke_px,
+        unwhite: true,
+        defringe: true,
+      },
+    }
+    setRecipe(next)
+    if (activeFile) handleApply(next)
+  }
+
+  const handleCleanHalo = () => {
+    const next: Recipe = {
+      ...recipe,
+      background: {
+        ...recipe.background,
+        white_remove_mode: recipe.background.white_remove_mode === 'off' ? 'outer_and_gaps' : recipe.background.white_remove_mode,
+        white_tolerance: Math.min(75, Math.max(30, recipe.background.white_tolerance + 6)),
+        edge_choke_px: Math.min(2.0, Math.max(0.5, Number((recipe.background.edge_choke_px + 0.5).toFixed(1)))),
+        alpha_floor: Math.min(60, Math.max(18, recipe.background.alpha_floor + 6)),
+        unwhite: true,
+        defringe: true,
+      },
+    }
+    setRecipe(next)
+    if (activeFile) handleApply(next)
+  }
+
+  const handleDownloadProModel = async (modelId: 'isnet-general-use' | 'birefnet-general-lite') => {
+    setDownloadingPro(modelId)
+    try {
+      await api.downloadModel(modelId)
+      setHasProModel(true)
+      setRecipe((p) => ({ ...p, background: { ...p.background, model: 'auto' } }))
+      notify(t(`Model AI Pro (${modelId}) terpasang! Hasil cutout kini 1024px ultra-tajam.`, `AI Pro model (${modelId}) installed! Cutouts now use 1024px.`))
+    } catch (e: any) {
+      notify(e.message || 'Gagal mengunduh model AI Pro', 'err')
+    } finally {
+      setDownloadingPro(null)
     }
   }
 
@@ -386,9 +475,10 @@ export const StudioPage: React.FC<Props> = ({
 
   const origUrl = activeFile ? api.rawUrl(activeFile.scope, activeFile.rel_path) : ''
   const afterPng = result?.outputs.find((o) => o.format === 'png')
-  const afterUrl = afterPng ? api.rawUrl('output', afterPng.rel_path) : ''
+  const afterUrl = touchupUrlOverride || (afterPng ? api.rawUrl('output', afterPng.rel_path) : '')
   const svgOut = result?.outputs.find((o) => o.format === 'svg')
   const activeBgObj = PREVIEW_BGS.find((b) => b.id === previewBg) || PREVIEW_BGS[0]
+  const whiteHaloPct = Math.round(Number(result?.qa?.metrics?.white_edge_ratio || 0) * 100)
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
@@ -410,6 +500,7 @@ export const StudioPage: React.FC<Props> = ({
               <span className="opacity-75 font-semibold">{t('Mode Cepat', 'Quick Mode')}</span>
               <select className="om-select w-full" value={recipe.mode} onChange={(e) => applyModePreset(e.target.value)}>
                 <option value="auto">{t('Otomatis Pintar (1 Klik)', 'Smart Auto (1-Click)')}</option>
+                <option value="dtf_no_white">{t('Logo / Sablon DTF (Hapus Semua Putih)', 'Logo / DTF Print (Remove All White)')}</option>
                 <option value="checkerboard">{t('Hapus Kotak-Kotak Palsu (Anti-Checkerboard)', 'Remove Fake Checkerboard')}</option>
                 <option value="logo">{t('Logo HD → Vector SVG', 'HD Logo → Vector SVG')}</option>
                 <option value="signature">{t('Scan Tanda Tangan / Stempel Kertas', 'Scan Paper Signature / Stamp')}</option>
@@ -593,6 +684,140 @@ export const StudioPage: React.FC<Props> = ({
                 </label>
               </div>
             )}
+
+            {/* Studio White Removal (Color-to-Alpha) + Live Edge Clean Controls */}
+            <div className="p-2.5 mt-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] space-y-2 text-[10px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-[11px] opacity-90">{t('Hapus Putih / Solid BG (Anti-Halo)', 'Remove White / Solid BG (Anti-Halo)')}</span>
+                {recipe.background.white_remove_mode !== 'off' && (
+                  <button
+                    onClick={() => scheduleLiveApply({ ...recipe, background: { ...recipe.background, white_color: '#FFFFFF' } })}
+                    className="px-1.5 py-0.5 rounded border border-[var(--border)] bg-white text-slate-900 font-bold text-[9px]"
+                    title="Set #FFFFFF"
+                  >
+                    #FFF
+                  </button>
+                )}
+              </div>
+              <select
+                className="om-select w-full text-[11px] py-1"
+                value={recipe.background.white_remove_mode}
+                onChange={(e) =>
+                  scheduleLiveApply({
+                    ...recipe,
+                    background: {
+                      ...recipe.background,
+                      white_remove_mode: e.target.value as Recipe['background']['white_remove_mode'],
+                    },
+                  })
+                }
+              >
+                <option value="off">{t('Nonaktif (Mode Foto Biasa)', 'Off (Standard Photo)')}</option>
+                <option value="outer_and_gaps">{t('Hapus Putih Luar & Celah Teks (Aman Desain)', 'Outer White & Text Gaps (Safe)')}</option>
+                <option value="all">{t('Hapus Semua Putih (Logo / Sablon DTF)', 'Remove All White (Logo / DTF)')}</option>
+              </select>
+
+              {recipe.background.white_remove_mode !== 'off' && (
+                <div className="space-y-1.5 pt-1">
+                  <label className="flex items-center justify-between gap-2">
+                    <span>{t('Warna Target', 'Target Color')}</span>
+                    <input
+                      type="color"
+                      value={recipe.background.white_color || '#FFFFFF'}
+                      onChange={(e) => scheduleLiveApply({ ...recipe, background: { ...recipe.background, white_color: e.target.value.toUpperCase() } })}
+                      className="w-8 h-5 rounded border border-[var(--border)] bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="block">
+                    {t('Toleransi Putih', 'White Tolerance')}: <b>{recipe.background.white_tolerance}</b>
+                    <input
+                      type="range"
+                      min={6}
+                      max={85}
+                      step={1}
+                      className="w-full accent-[var(--accent)]"
+                      value={recipe.background.white_tolerance}
+                      onChange={(e) => scheduleLiveApply({ ...recipe, background: { ...recipe.background, white_tolerance: Number(e.target.value) } })}
+                    />
+                  </label>
+                  <label className="block">
+                    {t('Kehalusan Tepi (Softness)', 'Edge Softness')}: <b>{recipe.background.white_softness}</b>
+                    <input
+                      type="range"
+                      min={6}
+                      max={60}
+                      step={1}
+                      className="w-full accent-[var(--accent)]"
+                      value={recipe.background.white_softness}
+                      onChange={(e) => scheduleLiveApply({ ...recipe, background: { ...recipe.background, white_softness: Number(e.target.value) } })}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {(recipe.background.ai_cutout || recipe.background.white_remove_mode !== 'off') && (
+                <div className="space-y-1.5 pt-1.5 border-t border-[var(--border)]/60">
+                  <label className="block">
+                    {t('Bersihkan Kabut Tepi (Alpha Floor)', 'Clear Faint Fog (Alpha Floor)')}: <b>{recipe.background.alpha_floor}</b>
+                    <input
+                      type="range"
+                      min={0}
+                      max={80}
+                      step={2}
+                      className="w-full accent-[var(--accent)]"
+                      value={recipe.background.alpha_floor}
+                      onChange={(e) => scheduleLiveApply({ ...recipe, background: { ...recipe.background, alpha_floor: Number(e.target.value) } })}
+                    />
+                  </label>
+                  <label className="block">
+                    {t('Kikis Garis Putih (Edge Choke)', 'Trim White Rim (Edge Choke)')}: <b>{recipe.background.edge_choke_px.toFixed(1)} px</b>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2.5}
+                      step={0.5}
+                      className="w-full accent-[var(--accent)]"
+                      value={recipe.background.edge_choke_px}
+                      onChange={(e) => scheduleLiveApply({ ...recipe, background: { ...recipe.background, edge_choke_px: Number(e.target.value) } })}
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 pt-0.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="om-checkbox"
+                      checked={recipe.background.unwhite}
+                      onChange={(e) => scheduleLiveApply({ ...recipe, background: { ...recipe.background, unwhite: e.target.checked } })}
+                    />
+                    <span>{t('Color-to-Alpha Unwhite (Anti-Halo Putih)', 'Color-to-Alpha Unwhite (Anti-White Halo)')}</span>
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {recipe.background.chroma_key && (
+              <div className="p-2.5 mt-1 rounded-xl bg-[var(--surface)] border border-[var(--accent)]/40 space-y-1.5 text-[10px]">
+                <label className="flex items-center justify-between gap-2">
+                  <span>{t('Warna Chroma Key', 'Chroma Key Color')}</span>
+                  <input
+                    type="color"
+                    value={recipe.background.chroma_colors[0] || '#00FF00'}
+                    onChange={(e) => setRecipe((p) => ({ ...p, background: { ...p.background, chroma_colors: [e.target.value.toUpperCase()] } }))}
+                    className="w-8 h-5 rounded border border-[var(--border)] bg-transparent cursor-pointer"
+                  />
+                </label>
+                <label className="block">
+                  {t('Toleransi Chroma', 'Chroma Tolerance')}: <b>{recipe.background.chroma_tolerance}</b>
+                  <input
+                    type="range"
+                    min={10}
+                    max={110}
+                    className="w-full accent-[var(--accent)]"
+                    value={recipe.background.chroma_tolerance}
+                    onChange={(e) => setRecipe((p) => ({ ...p, background: { ...p.background, chroma_tolerance: Number(e.target.value) } }))}
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5 pt-2 border-t border-[var(--border)]">
@@ -737,7 +962,7 @@ export const StudioPage: React.FC<Props> = ({
           <div className="space-y-2 mt-2">
             <div className="flex gap-2">
               <button
-                onClick={handleApply}
+                onClick={() => handleApply()}
                 disabled={busy || !activeFile}
                 className="om-btn-primary flex-1 py-3 rounded-xl flex items-center justify-center gap-2 text-sm"
               >
@@ -831,19 +1056,84 @@ export const StudioPage: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Smart 1-Click White Logo / Sticker Banner */}
+        {inspectInfo?.detection?.white_logo_detected && (
+          <div className="om-card p-3 border border-[var(--accent)]/50 bg-[var(--accent-soft)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <div className="font-bold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 om-accent-text" />
+                {t('Terdeteksi Logo / Stiker dengan Latar Putih', 'White-Backed Logo / Sticker Detected')}
+              </div>
+              <div className="opacity-75 text-[11px]">
+                {t('AI biasa sering menyisakan bingkai putih. Pilih sekali klik agar bersih total:', 'Standard AI often keeps thick white borders. Pick 1-click clean mode:')}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                onClick={() => handleQuickWhiteMode('outer_and_gaps')}
+                disabled={busy}
+                className="px-3 py-1.5 rounded-lg border border-[var(--accent)] bg-[var(--surface-elevated)] font-bold text-[11px] hover:opacity-90"
+              >
+                {t('Hapus Putih Luar & Teks', 'Outer White & Text')}
+              </button>
+              <button
+                onClick={() => handleQuickWhiteMode('all')}
+                disabled={busy}
+                className="om-btn-primary px-3 py-1.5 rounded-lg text-[11px]"
+              >
+                {t('Hapus Semua Putih (DTF)', 'Remove All White (DTF)')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* AI Pro 1024px Upgrade Banner (only shown when only Lite 320px models are installed) */}
+        {hasProModel === false && (
+          <div className="om-card p-3 border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <div className="font-bold text-amber-300">
+                {t('Mode AI Lite (320px) aktif — Tingkatkan ke AI Pro 1024px', 'Lite AI (320px) active — Upgrade to Pro AI 1024px')}
+              </div>
+              <div className="opacity-75 text-[11px]">
+                {t('Untuk potongan foto, produk & rambut setajam remove.bg (download 1×, offline selamanya, tetap anti-hang).', 'For sharp photo, product & hair cutouts (1-time download, stays offline & anti-hang).')}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                onClick={() => handleDownloadProModel('isnet-general-use')}
+                disabled={Boolean(downloadingPro)}
+                className="px-2.5 py-1.5 rounded-lg border border-amber-400/60 bg-[var(--surface-elevated)] font-semibold text-[11px] flex items-center gap-1"
+              >
+                {downloadingPro === 'isnet-general-use' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                IS-Net (178 MB)
+              </button>
+              <button
+                onClick={() => handleDownloadProModel('birefnet-general-lite')}
+                disabled={Boolean(downloadingPro)}
+                className="px-2.5 py-1.5 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] om-accent-text font-semibold text-[11px] flex items-center gap-1"
+              >
+                {downloadingPro === 'birefnet-general-lite' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                BiRefNet Lite (214 MB)
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Viewer Controls */}
         <div className="om-card overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--border)] bg-[var(--surface)]">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'compare', label: 'Before / After' },
+                { id: 'touchup', label: t('Sentuh Akhir (Wand)', 'Touch-Up (Wand)'), disabled: !afterPng },
                 { id: 'arena', label: 'Arena 2×2' },
                 { id: 'mockup', label: 'Live Mockup' },
               ].map((tab) => (
                 <button
                   key={tab.id}
+                  disabled={Boolean((tab as any).disabled)}
                   onClick={() => setViewMode(tab.id as any)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition disabled:opacity-35 ${
                     viewMode === tab.id ? 'bg-[var(--accent-soft)] om-accent-text border border-[var(--accent)]' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
@@ -857,7 +1147,10 @@ export const StudioPage: React.FC<Props> = ({
                 {snapshots.map((s) => (
                   <button
                     key={s.label}
-                    onClick={() => setResult(s.res)}
+                    onClick={() => {
+                      setTouchupUrlOverride(null)
+                      setResult(s.res)
+                    }}
                     className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border ${result?.run_id === s.res.run_id ? 'border-[var(--accent)] om-accent-text bg-[var(--accent-soft)]' : 'border-[var(--border)] opacity-70'}`}
                   >
                     {s.label}
@@ -866,7 +1159,17 @@ export const StudioPage: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {result && whiteHaloPct >= 18 && (
+                <button
+                  onClick={handleCleanHalo}
+                  disabled={busy}
+                  className="px-2.5 py-1 rounded-lg border border-amber-400/60 bg-amber-500/15 text-amber-300 font-bold text-[11px] flex items-center gap-1"
+                  title={t('Klik untuk mengikis sisa halo/tepi putih otomatis', 'Click to auto-clean remaining white edge halo')}
+                >
+                  <Sparkles className="w-3 h-3" /> {t(`Halo Putih ${whiteHaloPct}% • Bersihkan`, `White Halo ${whiteHaloPct}% • Clean`)}
+                </button>
+              )}
               <div className="flex items-center gap-1 border border-[var(--border)] rounded-lg px-1.5 py-1">
                 {PREVIEW_BGS.map((b) => (
                   <button
@@ -911,6 +1214,23 @@ export const StudioPage: React.FC<Props> = ({
                   {t('Upload Gambar Pertama', 'Upload First Image')}
                 </button>
               </div>
+            )}
+
+            {activeFile && viewMode === 'touchup' && afterPng && (
+              <TouchupCanvas
+                lang={lang}
+                origUrl={origUrl}
+                afterUrl={afterUrl}
+                outputRelPath={afterPng.rel_path}
+                bgClass={activeBgObj.cls}
+                bgStyle={activeBgObj.style}
+                onClose={() => setViewMode('compare')}
+                onSaved={(freshUrl) => {
+                  setTouchupUrlOverride(freshUrl)
+                  setViewMode('compare')
+                }}
+                notify={notify}
+              />
             )}
 
             {activeFile && viewMode === 'compare' && (

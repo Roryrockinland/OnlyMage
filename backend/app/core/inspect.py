@@ -82,6 +82,31 @@ def inspect_image(img: Image.Image, file_size_bytes: int = 0) -> dict[str, Any]:
     checker_info = detect_checkerboard(rgba)
     category = _estimate_category(rgba, checker_info)
 
+    # Detect bright/white studio backdrop or white-bordered logo/sticker so Studio offers 1-click removal.
+    b_px = max(4, min(20, min(h, w) // 16))
+    border_rgb = np.concatenate(
+        [
+            rgba[:b_px, :, :3].reshape(-1, 3),
+            rgba[-b_px:, :, :3].reshape(-1, 3),
+            rgba[:, :b_px, :3].reshape(-1, 3),
+            rgba[:, -b_px:, :3].reshape(-1, 3),
+        ],
+        axis=0,
+    ).astype(np.float32)
+    b_lum = border_rgb.mean(axis=1)
+    b_sat = border_rgb.max(axis=1) - border_rgb.min(axis=1)
+    white_border_ratio = round(float(np.mean((b_lum >= 220.0) & (b_sat <= 26.0))), 4)
+
+    rgb_f = rgba[:, :, :3].astype(np.float32)
+    small_w = cv2.resize(rgb_f, (min(w, 256), min(h, 256)), interpolation=cv2.INTER_AREA)
+    s_lum = small_w.mean(axis=2)
+    s_sat = small_w.max(axis=2) - small_w.min(axis=2)
+    white_total_ratio = round(float(np.mean((s_lum >= 225.0) & (s_sat <= 24.0))), 4)
+    white_logo_detected = bool(
+        (category == "logo" and white_total_ratio >= 0.08)
+        or (white_border_ratio >= 0.55 and white_total_ratio >= 0.14 and category not in ("document", "signature"))
+    )
+
     # Recommend smart defaults for Dropdown + Checkbox!
     recommended: dict[str, Any] = {
         "mode": category,
@@ -92,6 +117,7 @@ def inspect_image(img: Image.Image, file_size_bytes: int = 0) -> dict[str, Any]:
         "signature_mode": category == "signature",
         "auto_trim": True,
         "defringe": True,
+        "white_remove_mode": "outer_and_gaps" if white_logo_detected else "off",
     }
     if category == "logo":
         recommended["vectorize_engine"] = "vtracer"
@@ -128,6 +154,9 @@ def inspect_image(img: Image.Image, file_size_bytes: int = 0) -> dict[str, Any]:
         "detection": {
             "fake_checkerboard": checker_info,
             "category": category,
+            "white_logo_detected": white_logo_detected,
+            "white_border_ratio": white_border_ratio,
+            "white_total_ratio": white_total_ratio,
         },
         "recommended": recommended,
     }

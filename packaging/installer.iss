@@ -2,7 +2,12 @@
 ; Per-user install (no Admin / UAC required), silent System Tray + Browser auto-startup!
 
 #define MyAppName "OnlyMage"
-#define MyAppVersion "1.1.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.0"
+#endif
+#ifndef Variant
+  #define Variant "Lite"
+#endif
 #define MyAppPublisher "RORYROCKINLAND (Rory Prayana)"
 #define MyAppURL "https://github.com/Roryrockinland/OnlyMage"
 
@@ -20,7 +25,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
-OutputBaseFilename=OnlyMage-Setup-{#MyAppVersion}-win64
+OutputBaseFilename=OnlyMage-Setup-{#MyAppVersion}-{#Variant}-win64
 SetupIconFile=..\assets\onlymage.ico
 Compression=lzma2/fast
 SolidCompression=yes

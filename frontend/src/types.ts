@@ -29,9 +29,14 @@ export interface Recipe {
     model: string
     alpha_matting: boolean
     alpha_floor: number
+    alpha_ceil: number
     edge_choke_px: number
     unwhite: boolean
     defringe: boolean
+    white_remove_mode: 'off' | 'outer_and_gaps' | 'all'
+    white_color: string
+    white_tolerance: number
+    white_softness: number
     neon_glow: boolean
     neon_cutoff: number
     neon_gamma: number
@@ -183,9 +188,14 @@ export const DEFAULT_RECIPE: Recipe = {
     model: 'auto',
     alpha_matting: true,
     alpha_floor: 12,
+    alpha_ceil: 242,
     edge_choke_px: 0,
     unwhite: true,
     defringe: true,
+    white_remove_mode: 'off',
+    white_color: '#FFFFFF',
+    white_tolerance: 28,
+    white_softness: 22,
     neon_glow: false,
     neon_cutoff: 18,
     neon_gamma: 0.85,

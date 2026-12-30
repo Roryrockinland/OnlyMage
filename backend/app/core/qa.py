@@ -69,15 +69,18 @@ def evaluate_qa(
         score -= 6
         warnings.append("Background belum terdeteksi terhapus; coba pilih model AI atau aktifkan Anti-Checkerboard.")
 
-    # Subtle neutral-gray edge check on dark/light boundary.
-    edge = cv2.dilate((alpha == 0).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1) == 1
-    edge_fg = edge & (alpha > 180)
+    # Subtle neutral-gray / white halo edge check on transparent boundary.
+    white_edge_ratio = 0.0
+    edge = cv2.dilate((alpha < 30).astype(np.uint8), np.ones((7, 7), np.uint8), iterations=1) == 1
+    edge_fg = edge & (alpha > 140)
     if np.any(edge_fg):
-        sat = np.max(rgb[edge_fg], axis=1) - np.min(rgb[edge_fg], axis=1)
-        gray_edge_ratio = float(np.mean((sat < 12) & (rgb[edge_fg, 0] > 180)))
-        if gray_edge_ratio > 0.45:
-            score -= 5
-            warnings.append("Sebagian tepi berwarna abu-abu/putih netral; cek preview di latar Hitam/Hijau Neon.")
+        pix = rgb[edge_fg]
+        lum = pix.mean(axis=1)
+        sat = np.max(pix, axis=1) - np.min(pix, axis=1)
+        white_edge_ratio = float(np.mean((sat <= 34.0) & (lum >= 210.0)))
+        if white_edge_ratio > 0.28:
+            score -= 8
+            warnings.append(f"Terdeteksi sisa tepi/halo putih ({round(white_edge_ratio * 100)}%); gunakan Hapus Putih atau Bersihkan Halo.")
             ys, xs = np.where(edge_fg)
             heatmap[ys, xs] = [176, 38, 255, 110]
 
@@ -90,6 +93,7 @@ def evaluate_qa(
             "metrics": {
                 "foreground_ratio": round(fg_ratio, 4),
                 "semi_transparent_ratio": round(semi_ratio, 4),
+                "white_edge_ratio": round(white_edge_ratio, 4),
                 "dust_specks": dust,
             },
         },

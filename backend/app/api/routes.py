@@ -636,7 +636,36 @@ async def api_models() -> dict[str, Any]:
         m["local_size_mb"] = installed[entry["id"]]["size_mb"] if entry["id"] in installed else 0
         catalog.append(m)
     custom = [v for k, v in installed.items() if v["custom"]]
-    return {"catalog": catalog, "custom": custom}
+    pro_ids = {"isnet-general-use", "birefnet-general-lite", "birefnet-general", "ben2-base", "bria-rmbg-2.0"}
+    has_pro_model = any(mid in installed for mid in pro_ids) or bool(custom)
+    return {"catalog": catalog, "custom": custom, "has_pro_model": has_pro_model}
+
+
+@router.post("/touchup/save")
+async def api_touchup_save(
+    rel_path: str = Form(...),
+    scope: str = Form("output"),
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    """Save a Magic Wand / Eraser / Restore Brush edited PNG back into the output folder atomically."""
+    try:
+        dest = resolve_safe_path(scope, rel_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not dest.parent.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Ukuran gambar terlalu besar (> 30 MB).")
+    # Validate valid PNG bytes before overwriting.
+    try:
+        with Image.open(io.BytesIO(data)) as check_img:
+            rgba = check_img.convert("RGBA")
+            w, h = rgba.size
+    except Exception:
+        raise HTTPException(status_code=400, detail="Data PNG hasil touch-up tidak valid.")
+    atomic_write_bytes(dest, data)
+    return {"saved": True, "rel_path": rel_path, "size_bytes": len(data), "width": w, "height": h}
 
 
 class DownloadModelRequest(BaseModel):

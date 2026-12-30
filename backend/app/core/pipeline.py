@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from app.config import OUTPUT_DIR, TEMP_DIR
-from app.core.bg_remove import defringe_edges, remove_background, remove_chroma_key
+from app.core.bg_remove import defringe_edges, remove_background, remove_chroma_key, remove_solid_color_unmix
 from app.core.checkerboard import remove_checkerboard
 from app.core.document import auto_layout_sheet, scan_document
 from app.core.hardware import get_safe_max_side, get_safe_onnx_threads
@@ -79,7 +79,15 @@ def default_recipe() -> dict[str, Any]:
             "ai_cutout": True,
             "model": "auto",
             "alpha_matting": True,
+            "alpha_floor": 12,
+            "alpha_ceil": 242,
+            "edge_choke_px": 0.0,
+            "unwhite": True,
             "defringe": True,
+            "white_remove_mode": "off",
+            "white_color": "#FFFFFF",
+            "white_tolerance": 28,
+            "white_softness": 22,
             "neon_glow": False,
             "neon_cutoff": 18,
             "neon_gamma": 0.85,
@@ -300,7 +308,8 @@ def run_pipeline(
             defringe=bool(bg.get("defringe", True)),
             alpha_matting=bool(bg.get("alpha_matting", True)),
             alpha_floor=int(bg.get("alpha_floor", 12)),
-            edge_choke_px=float(bg.get("edge_choke_px", 0.0)),
+            alpha_ceil=int(bg.get("alpha_ceil", 242)),
+            edge_choke_px=0.0 if str(bg.get("white_remove_mode", "off") or "off").strip().lower() in ("outer_and_gaps", "all") else float(bg.get("edge_choke_px", 0.0)),
             unwhite=bool(bg.get("unwhite", True)),
             cache_key=cache_key,
         )
@@ -308,6 +317,24 @@ def run_pipeline(
         steps_applied.append(f"Cutout:{bg_info['engine_used']}")
     elif bg.get("defringe") and not skip_ai_after_checker:
         work = defringe_edges(work, strength=0.6)
+
+    # Smart Solid-BG / White Unmixing (Color-to-Alpha): runs AFTER AI cutout so thick white
+    # die-cut sticker borders and enclosed text gaps that AI treats as foreground are removed cleanly!
+    white_mode = str(bg.get("white_remove_mode", "off") or "off").strip().lower()
+    if white_mode in ("outer_and_gaps", "all") and not bg.get("neon_glow") and not pf.get("doc_scan"):
+        report(56, "Menghapus area putih & membersihkan halo (Color-to-Alpha)...")
+        work, w_info = remove_solid_color_unmix(
+            work,
+            target_hex=str(bg.get("white_color", "#FFFFFF") or "#FFFFFF"),
+            mode=white_mode,
+            tolerance=float(bg.get("white_tolerance", 28)),
+            softness=float(bg.get("white_softness", 22)),
+            choke_px=float(bg.get("edge_choke_px", 0.0)),
+            unmix=bool(bg.get("unwhite", True)),
+        )
+        details["white_remove"] = w_info
+        if w_info.get("applied"):
+            steps_applied.append("HapusPutihAll" if white_mode == "all" else "HapusPutihLuar")
 
     # Step 3: Make HD (Enhance)
     if en.get("make_hd"):

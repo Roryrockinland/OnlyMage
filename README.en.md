@@ -9,18 +9,18 @@
 
 <br />
 
-# OnlyMage v1.1
+# OnlyMage v1.2
 
-**Local-First AI Background Remover • Anti Fake-Checkerboard • Neon Glow Extract • Document Scanner • ID Photo Studio • Make HD • Vector SVG & Print Suite**
+**Local-First AI Background Remover • Color-to-Alpha Anti-Halo • Magic Wand Touch-Up • Anti Fake-Checkerboard • Neon Glow Extract • Document Scanner • ID Photo Studio • Make HD • Vector SVG & Print Suite**
 
 *100% Local • Zero API Fees • Complete Privacy • Web UI Panel + MCP Server + CLI + PWA • **MIT License***
 
-[![Version](https://img.shields.io/badge/Version-1.1.0-00E65A.svg?style=for-the-badge)](BRANDING.json)
+[![Version](https://img.shields.io/badge/Version-1.2.0-00E65A.svg?style=for-the-badge)](BRANDING.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-B026FF.svg?style=for-the-badge)](LICENSE)
 [![Python 3.10–3.12](https://img.shields.io/badge/Python-3.10--3.12-00E65A.svg?style=for-the-badge&logo=python&logoColor=black)](https://www.python.org/)
 [![React + Vite](https://img.shields.io/badge/React-Vite%20%2B%20TS-B026FF.svg?style=for-the-badge&logo=react&logoColor=white)](frontend/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Ready-00E65A.svg?style=for-the-badge)](backend/app/mcp_server.py)
-[![Zero API Cost](https://img.shields.io/badge/API%20Cost-Free%20%2F%20Offline-B026FF.svg?style=for-the-badge)](#full-features-v11)
+[![Zero API Cost](https://img.shields.io/badge/API%20Cost-Free%20%2F%20Offline-B026FF.svg?style=for-the-badge)](#full-features-v12)
 
 Designed & built by **RORYROCKINLAND** — **Rory Prayana**  
 [Instagram @roryrockinland](https://instagram.com/roryrockinland) • [Auto Install](#-automated-installation-git--requirements) • [Quick Guide](#-quick-workflow) • [AI Integration (MCP)](#-ai-integration-mcp-server)
@@ -53,20 +53,21 @@ Standard AI cutout models often fail on "fake PNG" images where gray/white check
 
 ---
 
-## Full Features (v1.1)
+## Full Features (v1.2)
 
 | Category | Capabilities |
 |---|---|
-| **Cutout & Anti-Checkerboard** | **`BiRefNet Lite` (MIT)**, **`BEN2 Base` (MIT — hair/fur)**, `IS-Net`, `U²-Netp`, `PyMatting`, Chroma Key, Edge Defringe, & **4-stage Anti Fake-Checkerboard + Hole Hunter** |
-| **Neon / Glow Extract *(New!)*** | Additive light physics (*Unscreen / Unmultiply*): removes dark/maroon backdrops while preserving **bright neon cores + smooth semi-transparent glow auras**, *Cutoff / Aura / Boost* sliders, & **2-layer `.PSD` (`Neon Core` + `Neon Glow Aura`)** |
-| **Local Document Scanner *(New!)*** | *CamScanner*-style offline scanner: auto perspective flatten, shadow & yellow-paper removal, **`Color Scan` / `Grayscale` / `B&W Ultra-Crisp`** presets, fit **`A4 / F4 / Letter / ID Card`** |
-| **ID Photo & Color Swap *(New!)*** | 1-click official backdrops (**Red `#DB1514`**, **Blue `#0B5ED7`**, **White**, **Gray**), custom HEX color picker, **soft studio gradient**, & printable **`4R` sheets (`2×3`, `3×4`, `4×6`)** |
-| **Auto-Layout & Multi-Page *(New!)*** | Arrange **ID card front/back at true physical size (`85.6×54mm`)** on A4, `2/4/6/9` grids, **merge Multi-Page PDF**, & **Gang-Sheet (`A4/A3/DTF`)** |
+| **Cutout & Anti-Halo *(v1.2 Upgrade!)*** | **Smart 1024px AI Router** (`BiRefNet Lite` MIT, `IS-Net General` Apache-2.0, `BEN2 Base` MIT, `Silueta`, `U²-Netp`), **Color-to-Alpha White Unmixing** (*Outer White & Text Gaps* or *Remove All White DTF*), **Auto White-Logo Banner (1-Click)**, **White Halo QA Badge + Auto Clean**, **Live Mask-Cached Sliders**, Chroma Key + **4-stage Anti Fake-Checkerboard + Hole Hunter** |
+| **Instant Touch-Up *(New v1.2!)*** | **Magic Wand** (1-click *Contiguous* or *Global Same-Color* with anti-halo unmixing), **Erase / Restore Brush**, **Undo**, & **direct PNG save** with zero server RAM overhead |
+| **Neon / Glow Extract** | Additive light physics (*Unscreen / Unmultiply*): removes dark/maroon backdrops while preserving **bright neon cores + smooth semi-transparent glow auras**, *Cutoff / Aura / Boost* sliders, & **2-layer `.PSD` (`Neon Core` + `Neon Glow Aura`)** |
+| **Local Document Scanner** | *CamScanner*-style offline scanner: auto perspective flatten, shadow & yellow-paper removal, **`Color Scan` / `Grayscale` / `B&W Ultra-Crisp`** presets, fit **`A4 / F4 / Letter / ID Card`** |
+| **ID Photo & Color Swap** | 1-click official backdrops (**Red `#DB1514`**, **Blue `#0B5ED7`**, **White**, **Gray**), custom HEX color picker, **soft studio gradient**, & printable **`4R` sheets (`2×3`, `3×4`, `4×6`)** |
+| **Auto-Layout & Multi-Page** | Arrange **ID card front/back at true physical size (`85.6×54mm`)** on A4, `2/4/6/9` grids, **merge Multi-Page PDF**, & **Gang-Sheet (`A4/A3/DTF`)** |
 | **Make HD & Vector SVG** | `Real-ESRGAN ncnn-vulkan` + `Lanczos4/Unsharp`, *Un-JPEG*, *Anti-Moiré*, **Corner Icon Inpaint (`cv2.inpaint`)**, **`VTracer`** color Bézier, **`Potrace`/OpenCV** mono, *Sharp Typography*, *Interactive SVG Recolor*, & *Line-Art / Laser DXF* |
-| **Selectable Raster / Halftone DPI *(New!)*** | Checking **Halftone / Screen Raster** reveals a **Raster DPI selector (`72 / 150 / 300 / 600 DPI`)** & base dot-size slider |
-| **Target File Size & Privacy *(New!)*** | **Target JPG compressor (`< 100KB / < 200KB / < 500KB / < 1MB / < 2MB`)** for strict upload portals, diagonal **Security ID Watermark**, **Sensitive Data Censor Box (`Strictly OFF by default`, manual drag-box Blur/Pixelate/Black)**, & **Panic Clean** |
+| **Selectable Raster / Halftone DPI** | Checking **Halftone / Screen Raster** reveals a **Raster DPI selector (`72 / 150 / 300 / 600 DPI`)** & base dot-size slider |
+| **Target File Size & Privacy** | **Target JPG compressor (`< 100KB / < 200KB / < 500KB / < 1MB / < 2MB`)** for strict upload portals, diagonal **Security ID Watermark**, **Sensitive Data Censor Box (`Strictly OFF by default`, manual drag-box Blur/Pixelate/Black)**, & **Panic Clean** |
 | **Admin/User Panel & Crash-Safe Vault** | Real disk folders: `input/` (*Before Edit*), `output/` (*After Edit*), `trash/` (*Safe Restore*), **Reveal in Explorer / Finder** button, **SQLite `WAL` + `IndexedDB` (`Dexie.js`)** auto-save draft & crash recovery |
-| **Dual Neon UI & PWA** | **Light (White + Neon Green `#00E65A`)** ↔ **Dark (Obsidian + Neon Purple `#B026FF`)**, **neon-glow text selection (`::selection`)**, full **EN / ID** toggle, **contextual mini-sliders**, **Snapshots `v1/v2/v3`**, **6-scenario Auto-Detect**, **Help & Tutorials**, & **installable PWA** |
+| **Dual Neon UI & PWA** | **Light (White + Neon Green `#00E65A`)** ↔ **Dark (Obsidian + Neon Purple `#B026FF`)**, **neon-glow text selection (`::selection`)**, full **EN / ID** toggle, **contextual mini-sliders**, **Snapshots `v1/v2/v3`**, **DTF Logo Preset**, **Help & Tutorials**, & **installable PWA** |
 
 ---
 
@@ -83,7 +84,9 @@ Standard AI cutout models often fail on "fake PNG" images where gray/white check
 ## Easy Installation & Windows Anti-Hang Mode
 
 ### 1. Windows Installer `.exe` / Portable ZIP (Double-Click — No Python/Git/Node.js)
-- Download **`OnlyMage-Setup-1.1.0-win64.exe`** or **`OnlyMage-Portable-win64.zip`** from **GitHub Releases** *(auto-built via GitHub Actions `release-windows.yml`)*.
+Download directly from **GitHub Releases** (2 variants available):
+- **`OnlyMage-Setup-1.2.0-Lite-win64.exe`** / `Portable-Lite.zip` — smallest download (`u2netp` + `silueta`), with a 1-click **Upgrade to AI Pro (1024px)** banner inside Studio.
+- **`OnlyMage-Setup-1.2.0-Pro-win64.exe`** / `Portable-Pro.zip` — **100% offline-ready** with the sharp **`IS-Net General 1024px`** (Apache-2.0) model pre-bundled for photos, products & logos!
 - No Administrator rights required (`PrivilegesRequired=lowest`).
 - When **Auto-Startup** is enabled on Windows login, the **System Tray + lightweight local server + browser** launch immediately in **low-RAM idle mode** (no black CMD window, zero model preload, lazy imports).
 

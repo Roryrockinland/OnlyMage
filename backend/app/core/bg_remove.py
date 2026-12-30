@@ -95,11 +95,14 @@ def _resolve_model_path(model_id: str) -> tuple[Path | None, int, str]:
             if is_valid_onnx_file(p):
                 return p, int(entry["input_size"]), entry["id"]
 
-    # Hardware-aware auto fallback so low-RAM Windows laptops never freeze or swap-thrash.
+    # Hardware-aware auto fallback: because jobs run in an isolated Job Object worker,
+    # RAM >= 6GB can safely use crisp 1024px models when installed!
     total_mb, _ = get_system_memory_mb()
     if _has_gpu_provider():
         priority = ("birefnet-general-lite", "ben2-base", "isnet-general-use", "birefnet-general", "silueta", "u2netp")
     elif total_mb >= 12288:
+        priority = ("birefnet-general-lite", "isnet-general-use", "ben2-base", "silueta", "u2netp", "birefnet-general")
+    elif total_mb >= 6144:
         priority = ("isnet-general-use", "birefnet-general-lite", "silueta", "u2netp", "ben2-base", "birefnet-general")
     else:
         priority = ("silueta", "u2netp", "isnet-general-use", "birefnet-general-lite", "ben2-base", "birefnet-general")
@@ -487,13 +490,267 @@ def _save_cached_mask(cache_key: str, mask: np.ndarray, max_keep: int = 3) -> No
         pass
 
 
+def _parse_hex_rgb(hx: str) -> np.ndarray | None:
+    s = (hx or "").strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        return np.array([int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)], dtype=np.float32)
+    except ValueError:
+        return None
+
+
+def measure_white_halo(rgba: np.ndarray) -> float:
+    """Measure fraction (0..1) of visible outer edge pixels that look like leftover white/light-gray halo."""
+    if rgba.ndim != 3 or rgba.shape[2] < 4:
+        return 0.0
+    alpha = rgba[:, :, 3]
+    transparent = (alpha < 30).astype(np.uint8)
+    if not np.any(transparent) or not np.any(alpha > 160):
+        return 0.0
+    # Inspect a 3px foreground ring hugging the transparent boundary.
+    ring = (cv2.dilate(transparent, np.ones((7, 7), np.uint8), iterations=1) == 1) & (alpha > 140)
+    if not np.any(ring):
+        return 0.0
+    pix = rgba[:, :, :3][ring].astype(np.float32)
+    lum = pix.mean(axis=1)
+    sat = pix.max(axis=1) - pix.min(axis=1)
+    return round(float(np.mean((lum >= 210.0) & (sat <= 34.0))), 4)
+
+
+def remove_solid_color_unmix(
+    rgba: np.ndarray,
+    target_hex: str = "#FFFFFF",
+    mode: str = "outer_and_gaps",
+    tolerance: float = 28.0,
+    softness: float = 22.0,
+    choke_px: float = 0.0,
+    unmix: bool = True,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """
+    Studio-grade solid background removal with GIMP-style Color-to-Alpha unmixing.
+    Eliminates thick white die-cut sticker borders, white gaps around text, and white edge halos
+    without destroying interior vibrant colors.
+
+    mode:
+      - "outer_and_gaps": removes target-color regions connected to image borders or already-transparent
+                          exterior, plus small enclosed letter-counter holes (D/O/A/B/e/o), preserving
+                          larger decorative interior shapes.
+      - "all":            removes ALL target-color pixels everywhere (ideal for logo/DTF/screen print).
+    """
+    mode = (mode or "off").strip().lower()
+    if mode not in ("outer_and_gaps", "all"):
+        return rgba, {"applied": False, "mode": mode}
+
+    out = rgba.copy()
+    rgb = out[:, :, :3].astype(np.float32)
+    alpha_in = out[:, :, 3].astype(np.float32)
+    h, w = rgb.shape[:2]
+
+    # Auto target color if empty/auto, otherwise parse hex (defaults to pure white).
+    target_rgb = _parse_hex_rgb(target_hex) if (target_hex and target_hex.lower() != "auto") else None
+    if target_rgb is None:
+        # Sample opaque bright border or edge ring if already AI-cutout.
+        opaque_border = np.zeros((h, w), dtype=bool)
+        b = max(3, min(14, min(h, w) // 20))
+        opaque_border[:b, :] = True
+        opaque_border[-b:, :] = True
+        opaque_border[:, :b] = True
+        opaque_border[:, -b:] = True
+        samples = rgb[opaque_border & (alpha_in > 120)]
+        if len(samples) < 32:
+            ring = (cv2.dilate((alpha_in < 30).astype(np.uint8), np.ones((9, 9), np.uint8)) == 1) & (alpha_in > 180)
+            samples = rgb[ring]
+        target_rgb = np.median(samples, axis=0).astype(np.float32) if len(samples) >= 32 else np.array([255.0, 255.0, 255.0], dtype=np.float32)
+
+    is_white_target = float(target_rgb.mean()) >= 220.0 and float(target_rgb.max() - target_rgb.min()) <= 25.0
+
+    # Perceptual CIE LAB distance captures off-white JPEG artifacts & soft neutral shadows cleanly.
+    lab = cv2.cvtColor(out[:, :, :3], cv2.COLOR_RGB2LAB).astype(np.float32)
+    target_lab = cv2.cvtColor(target_rgb.reshape(1, 1, 3).astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)[0, 0]
+    d_lab = np.linalg.norm(lab - target_lab[None, None, :], axis=2)
+
+    tol = float(max(4.0, min(95.0, tolerance)))
+    soft = float(max(6.0, min(80.0, softness)))
+    t_low = max(3.0, tol * 0.52)
+    t_high = max(t_low + 8.0, tol + soft)
+
+    # Extra neutral-white guard so light pastel JPEG compression around pure white gets caught accurately.
+    if is_white_target:
+        lum = rgb.mean(axis=2)
+        sat = rgb.max(axis=2) - rgb.min(axis=2)
+        # Treat very bright, near-zero-saturation pixels as pure background candidates.
+        cand_mask = ((d_lab <= tol) | ((lum >= max(205.0, 255.0 - tol * 1.4)) & (sat <= max(14.0, tol * 0.7)))).astype(np.uint8)
+        soft_mask = ((d_lab <= t_high) | ((lum >= max(175.0, 255.0 - t_high * 1.4)) & (sat <= max(28.0, t_high * 0.9)))).astype(np.uint8)
+    else:
+        cand_mask = (d_lab <= tol).astype(np.uint8)
+        soft_mask = (d_lab <= t_high).astype(np.uint8)
+
+    if mode == "outer_and_gaps":
+        # Expand exterior seed = image border + already-transparent AI-cutout exterior.
+        exterior_seed = (alpha_in < 30).astype(np.uint8)
+        exterior_seed[0, :] = 1
+        exterior_seed[-1, :] = 1
+        exterior_seed[:, 0] = 1
+        exterior_seed[:, -1] = 1
+        exterior_adj = cv2.dilate(exterior_seed, np.ones((3, 3), np.uint8), iterations=1) == 1
+
+        # Use soft_mask for connectivity? No, use cand_mask so thin colored strokes block leakage into subject!
+        n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(cand_mask, connectivity=8)
+        remove_lut = np.zeros(n_lbl, dtype=bool)
+        if n_lbl > 1:
+            # 1) Any white region touching the exterior (removes outer white sticker border & strips behind text).
+            touch_lbls = np.unique(labels[exterior_adj])
+            for tl in touch_lbls:
+                if tl > 0:
+                    remove_lut[tl] = True
+
+            # 2) Enclosed small/medium letter counters (e.g. inside D, O, A, B, e, o, a) bounded by dark/saturated text.
+            #    Larger enclosed graphic blocks (like wide sun stripes) are preserved in outer_and_gaps mode.
+            img_area = float(h * w)
+            max_hole_area = max(450.0, img_area * 0.025)
+            gray = rgb.mean(axis=2)
+            for lbl in range(1, n_lbl):
+                if remove_lut[lbl]:
+                    continue
+                area = float(stats[lbl, cv2.CC_STAT_AREA])
+                if area < 4.0 or area > max_hole_area:
+                    continue
+                x = int(stats[lbl, cv2.CC_STAT_LEFT])
+                y = int(stats[lbl, cv2.CC_STAT_TOP])
+                bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
+                bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+                x0, y0 = max(0, x - 3), max(0, y - 3)
+                x1, y1 = min(w, x + bw + 3), min(h, y + bh + 3)
+                sub_mask = labels[y0:y1, x0:x1] == lbl
+                ring = (cv2.dilate(sub_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) == 1) & (~sub_mask)
+                if np.any(ring):
+                    # Use 35th percentile so anti-aliased inner pixels don't hide dark navy/black text strokes.
+                    ring_lum = float(np.percentile(gray[y0:y1, x0:x1][ring], 35))
+                    if ring_lum < 120.0:
+                        remove_lut[lbl] = True
+
+        removed_core = remove_lut[labels]
+        # Only allow soft unmixing/transition right in a narrow 4px band hugging removed regions.
+        transition_zone = (cv2.dilate(removed_core.astype(np.uint8), np.ones((9, 9), np.uint8)) == 1) & (soft_mask == 1) & (~removed_core)
+        # Also catch existing white halo hugging already-transparent exterior pixels.
+        outer_halo_zone = (cv2.dilate((alpha_in < 30).astype(np.uint8), np.ones((7, 7), np.uint8)) == 1) & (soft_mask == 1) & (alpha_in >= 30)
+        unmix_zone = transition_zone | outer_halo_zone
+    else:
+        removed_core = cand_mask == 1
+        unmix_zone = (soft_mask == 1) & (~removed_core)
+
+    # Exact GIMP-style Color-to-Alpha formula to compute minimum alpha & recover pure edge color.
+    out_alpha = alpha_in.copy()
+    out_alpha[removed_core] = 0.0
+    out_rgb = rgb.copy()
+
+    if np.any(unmix_zone):
+        c_pix = rgb[unmix_zone]
+        b_vec = target_rgb[None, :]
+        # Per-channel minimal alpha needed to explain c_pix as mix of foreground F in [0,255] and bg b_vec.
+        a_hi = np.where(c_pix >= b_vec, (c_pix - b_vec) / np.maximum(255.0 - b_vec, 1.0), 0.0)
+        a_lo = np.where(c_pix < b_vec, (b_vec - c_pix) / np.maximum(b_vec, 1.0), 0.0)
+        a_c2a = np.clip(np.max(np.maximum(a_hi, a_lo), axis=1), 0.0, 1.0)
+
+        # Ramp from LAB distance keeps solid near-white pixels clean and vivid edges solid.
+        ramp = np.clip((d_lab[unmix_zone] - t_low) / max(t_high - t_low, 1.0), 0.0, 1.0)
+        if unmix:
+            # Take smooth conservative blend favoring crisp Color-to-Alpha along anti-aliased borders.
+            new_a = np.clip(np.minimum(ramp, a_c2a * 1.15), 0.0, 1.0)
+            # Recover true foreground color by unmixing target background from semi-transparent pixels!
+            denom = np.maximum(new_a[:, None], 0.08)
+            recovered = (c_pix - (1.0 - new_a[:, None]) * b_vec) / denom
+            # Only blend recovered RGB strongly where pixel actually became partially transparent.
+            mix_w = np.clip((1.0 - new_a) * 1.25, 0.0, 1.0)[:, None]
+            out_rgb[unmix_zone] = np.clip(c_pix * (1.0 - mix_w) + np.clip(recovered, 0.0, 255.0) * mix_w, 0.0, 255.0)
+        else:
+            new_a = ramp
+
+        # Suppress faint residual fog (< 6%) to pure transparent.
+        new_a = np.where(new_a < 0.06, 0.0, new_a)
+        out_alpha[unmix_zone] = np.minimum(out_alpha[unmix_zone], new_a * 255.0)
+
+    out_a_u8 = np.clip(out_alpha, 0, 255).astype(np.uint8)
+
+    # Purge orphaned 1px outer gray/white sticker wisps left behind after removing a white die-cut border
+    # (connected components that touch the removed white border AND have very thin width or tiny area).
+    if np.any(removed_core):
+        fg_bin = (out_a_u8 >= 20).astype(np.uint8)
+        n_fg, fg_lbl, fg_stats, _ = cv2.connectedComponentsWithStats(fg_bin, connectivity=8)
+        if n_fg > 1:
+            # True text/dots like "i" or bullets are compact & solid; ghost sticker outlines are thin,
+            # low-density, or very small detached islands hugging the old exterior.
+            drop_lut = np.zeros(n_fg, dtype=bool)
+            old_ext = (cv2.dilate((alpha_in < 30).astype(np.uint8), np.ones((7, 7), np.uint8)) == 1)
+            for idx in range(1, n_fg):
+                area = int(fg_stats[idx, cv2.CC_STAT_AREA])
+                bw = int(fg_stats[idx, cv2.CC_STAT_WIDTH])
+                bh = int(fg_stats[idx, cv2.CC_STAT_HEIGHT])
+                bbox_area = max(1, bw * bh)
+                fill_density = area / float(bbox_area)
+                if area <= 36:
+                    drop_lut[idx] = True
+                    continue
+                # Thin hollow ring/arc hugging the old transparent exterior (ghost 1-2px outline).
+                if fill_density < 0.14 and max(bw, bh) > 30:
+                    comp_mask = fg_lbl == idx
+                    if float(np.mean(old_ext[comp_mask])) > 0.45:
+                        drop_lut[idx] = True
+            if np.any(drop_lut):
+                out_a_u8[drop_lut[fg_lbl]] = 0
+
+    # Also erase any thin bright 1-2px rim pixels that sit isolated between transparent exterior & removed white.
+    if is_white_target and np.any(removed_core):
+        trans_both = ((alpha_in < 30) | removed_core).astype(np.uint8)
+        open_check = cv2.erode(trans_both, np.ones((3, 3), np.uint8), iterations=1)
+        # Pixels sandwiched with empty space on both sides (thin 1-2px ghost border) and neutral bright color.
+        dil_orig_ext = cv2.dilate((alpha_in < 30).astype(np.uint8), np.ones((5, 5), np.uint8)) == 1
+        dil_rem_white = cv2.dilate(removed_core.astype(np.uint8), np.ones((5, 5), np.uint8)) == 1
+        sandwiched = dil_orig_ext & dil_rem_white & (out_a_u8 > 0) & (open_check == 0)
+        if np.any(sandwiched):
+            s_lum = out_rgb[sandwiched].mean(axis=1)
+            s_sat = out_rgb[sandwiched].max(axis=1) - out_rgb[sandwiched].min(axis=1)
+            kill_pix = (s_sat <= 45.0) & (s_lum >= 90.0)
+            ys, xs = np.where(sandwiched)
+            out_a_u8[ys[kill_pix], xs[kill_pix]] = 0
+
+    # Optional subtle edge choke to trim stubborn 0.5-2.0px white rims.
+    if choke_px and float(choke_px) > 0.05:
+        ch = min(2.5, max(0.0, float(choke_px)))
+        r = max(1, int(round(ch)))
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r * 2 + 1, r * 2 + 1))
+        eroded = cv2.erode(out_a_u8, k, iterations=1)
+        frac = min(1.0, ch / float(r))
+        out_a_u8 = np.clip(out_a_u8.astype(np.float32) * (1.0 - frac) + eroded.astype(np.float32) * frac, 0, 255).astype(np.uint8)
+        out_a_u8 = np.where(out_a_u8 < 12, 0, out_a_u8).astype(np.uint8)
+
+    # Drop isolated 1-2px opaque dust left behind after white removal.
+    removed_ratio = float(np.mean((alpha_in >= 20) & (out_a_u8 < 20)))
+    out[:, :, :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
+    out[:, :, 3] = out_a_u8
+
+    hex_used = f"#{int(round(target_rgb[0])):02X}{int(round(target_rgb[1])):02X}{int(round(target_rgb[2])):02X}"
+    return out, {
+        "applied": True,
+        "mode": mode,
+        "target_color": hex_used,
+        "tolerance": round(tol, 1),
+        "softness": round(soft, 1),
+        "choke_px": round(float(choke_px or 0.0), 2),
+        "unmix": bool(unmix),
+        "removed_ratio": round(removed_ratio, 4),
+        "white_halo_after": measure_white_halo(out),
+    }
+
+
 def remove_chroma_key(
     rgba: np.ndarray,
     colors: list[str] | None = None,
     tolerance: float = 48.0,
     spill_suppress: bool = True,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """Remove green/blue screen or custom multi-color background with spill suppression."""
+    """Remove green/blue screen, white, or custom multi-color background with spill suppression & unmixing."""
     out = rgba.copy()
     rgb = out[:, :, :3].astype(np.float32)
     alpha = out[:, :, 3].astype(np.float32)
@@ -507,11 +764,22 @@ def remove_chroma_key(
         target_colors = []
         used_hex = []
         for hx in colors:
-            s = hx.strip().lstrip("#")
-            if len(s) == 6:
-                arr = np.array([int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)], dtype=np.float32)
+            arr = _parse_hex_rgb(hx)
+            if arr is not None:
                 target_colors.append(arr)
-                used_hex.append(f"#{s.upper()}")
+                used_hex.append(f"#{hx.strip().lstrip('#').upper()}")
+
+    # If user picked a single neutral white/off-white chroma key, route to Color-to-Alpha unmixing for clean edges!
+    if len(target_colors) == 1 and float(target_colors[0].mean()) >= 220.0 and float(target_colors[0].max() - target_colors[0].min()) <= 25.0:
+        unmixed, info = remove_solid_color_unmix(
+            out,
+            target_hex=used_hex[0],
+            mode="all",
+            tolerance=max(10.0, min(85.0, tolerance * 0.72)),
+            softness=20.0,
+            unmix=spill_suppress,
+        )
+        return unmixed, {**info, "colors": used_hex}
 
     soft = max(12.0, tolerance * 0.45)
     min_dist = np.full(rgb.shape[:2], 1e9, dtype=np.float32)

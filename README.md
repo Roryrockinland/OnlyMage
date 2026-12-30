@@ -9,18 +9,18 @@
 
 <br />
 
-# OnlyMage v1.1
+# OnlyMage v1.2
 
-**Local-First AI Remove Background • Anti Fake-Checkerboard • Neon Glow Extract • Document Scanner • Pas Foto Studio • Make HD • Vector SVG & Print Suite**
+**Local-First AI Remove Background • Color-to-Alpha Anti-Halo • Magic Wand Touch-Up • Anti Fake-Checkerboard • Neon Glow Extract • Document Scanner • Pas Foto Studio • Make HD • Vector SVG & Print Suite**
 
 *100% Lokal • Tanpa API Berbayar • Privasi Penuh • Web UI Panel + MCP Server + CLI + PWA • **Lisensi MIT***
 
-[![Version](https://img.shields.io/badge/Version-1.1.0-00E65A.svg?style=for-the-badge)](BRANDING.json)
+[![Version](https://img.shields.io/badge/Version-1.2.0-00E65A.svg?style=for-the-badge)](BRANDING.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-B026FF.svg?style=for-the-badge)](LICENSE)
 [![Python 3.10–3.12](https://img.shields.io/badge/Python-3.10--3.12-00E65A.svg?style=for-the-badge&logo=python&logoColor=black)](https://www.python.org/)
 [![React + Vite](https://img.shields.io/badge/React-Vite%20%2B%20TS-B026FF.svg?style=for-the-badge&logo=react&logoColor=white)](frontend/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Ready-00E65A.svg?style=for-the-badge)](backend/app/mcp_server.py)
-[![Zero API Cost](https://img.shields.io/badge/API%20Cost-Rp%200%20%2F%20Offline-B026FF.svg?style=for-the-badge)](#fitur-lengkap-v11)
+[![Zero API Cost](https://img.shields.io/badge/API%20Cost-Rp%200%20%2F%20Offline-B026FF.svg?style=for-the-badge)](#fitur-lengkap-v12)
 
 Dibuat dan dirancang oleh **RORYROCKINLAND** — **Rory Prayana**  
 [Instagram @roryrockinland](https://instagram.com/roryrockinland) • [Install Otomatis](#-instalasi-otomatis-git--requirements) • [Tutorial Cepat](#-tutorial-singkat) • [Integrasi AI (MCP)](#-integrasi-ai-mcp-server)
@@ -51,20 +51,21 @@ Tidak perlu lagi bolak-balik ke **remove.bg**, **Vectorizer.ai**, **Upscayl/Remi
 
 ---
 
-## Fitur Lengkap v1.1
+## Fitur Lengkap v1.2
 
 | Kategori | Fitur & Keunggulan |
 |---|---|
-| **Cutout & Anti-Checkerboard** | **`BiRefNet Lite` (MIT)**, **`BEN2 Base` (MIT — rambut/bulu)**, `IS-Net`, `U²-Netp`, `PyMatting`, Chroma Key, Defringe anti-halo, & **Anti Fake-Checkerboard 4 Lapis + Hole Hunter** |
-| **Neon / Glow Extract *(Baru!)*** | Fisika cahaya aditif (*Unscreen / Unmultiply*): hapus latar hitam/marun sambil menyimpan **inti garis neon + pendaran glow semi-transparan**, slider *Cutoff/Aura/Boost*, + **`.PSD` 2 layer (`Neon Core` + `Neon Glow Aura`)** |
-| **Scan Dokumen Lokal *(Baru!)*** | Ala *CamScanner* tanpa upload cloud: auto perspective flatten, hapus bayangan HP & kertas kuning, preset **`Color Scan` / `Grayscale` / `B&W Ultra-Crisp`**, fit **`A4 / F4 / Letter / KTP`** |
-| **Pas Foto & Ganti Warna *(Baru!)*** | 1-klik warna resmi **Merah (`#DB1514`)**, **Biru (`#0B5ED7`)**, **Putih**, **Abu-Abu**, Color Picker bebas, **Gradient Studio**, & lembar cetak **`4R` (`2×3`, `3×4`, `4×6`)** |
-| **Tata Ulang & Multi-Page *(Baru!)*** | Susun **KTP depan/belakang ukuran asli (`85.6×54mm`)** di A4, Grid `2/4/6/9`, **Gabung `PDF Multi-Page`**, & Gang-Sheet **`A4/A3/DTF`** |
+| **Cutout & Anti-Halo *(Upgrade v1.2!)*** | **Smart AI Router 1024px** (`BiRefNet Lite` MIT, `IS-Net General` Apache-2.0, `BEN2 Base` MIT, `Silueta`, `U²-Netp`), **Color-to-Alpha White Unmixing** (*Hapus Putih Luar & Celah Teks* atau *Hapus Semua Putih DTF*), **Deteksi Logo/Stiker Putih Otomatis (Banner 1-Klik)**, **Indikator Halo Putih + Tombol Bersihkan**, **Slider Live (tanpa re-run AI)**, Chroma Key + **Anti Fake-Checkerboard 4 Lapis + Hole Hunter** |
+| **Sentuh Akhir Instan *(Baru v1.2!)*** | **Magic Wand** (1× klik *Area Terhubung* maupun *Semua Warna Sama* + unmixing anti-halo), **Kuas Hapus / Pulihkan**, **Undo**, & **Simpan langsung ke PNG** tanpa membebani RAM server |
+| **Neon / Glow Extract** | Fisika cahaya aditif (*Unscreen / Unmultiply*): hapus latar hitam/marun sambil menyimpan **inti garis neon + pendaran glow semi-transparan**, slider *Cutoff/Aura/Boost*, + **`.PSD` 2 layer (`Neon Core` + `Neon Glow Aura`)** |
+| **Scan Dokumen Lokal** | Ala *CamScanner* tanpa upload cloud: auto perspective flatten, hapus bayangan HP & kertas kuning, preset **`Color Scan` / `Grayscale` / `B&W Ultra-Crisp`**, fit **`A4 / F4 / Letter / KTP`** |
+| **Pas Foto & Ganti Warna** | 1-klik warna resmi **Merah (`#DB1514`)**, **Biru (`#0B5ED7`)**, **Putih**, **Abu-Abu**, Color Picker bebas, **Gradient Studio**, & lembar cetak **`4R` (`2×3`, `3×4`, `4×6`)** |
+| **Tata Ulang & Multi-Page** | Susun **KTP depan/belakang ukuran asli (`85.6×54mm`)** di A4, Grid `2/4/6/9`, **Gabung `PDF Multi-Page`**, & Gang-Sheet **`A4/A3/DTF`** |
 | **Make HD & Vector SVG** | `Real-ESRGAN ncnn-vulkan` + `Lanczos4/Unsharp`, *Un-JPEG*, *Anti-Moiré*, **Corner Auto-Clean (`cv2.inpaint`)**, **`VTracer`** Bézier warna, **`Potrace`/OpenCV** mono, *Sharp Typography*, *Recolor SVG*, & *Line-Art / Laser DXF* |
-| **Raster / Halftone DPI *(Baru!)*** | Saat mencentang **Halftone / Raster Sablon**, langsung muncul pilihan **DPI Raster (`72 / 150 / 300 / 600 DPI`)** & ukuran titik! |
-| **Kompres CPNS & Privasi *(Baru!)*** | **Target JPG `< 100KB / < 200KB (CPNS) / < 500KB / < 1MB / < 2MB`**, **Watermark Keamanan KTP**, **Sensor Data Sensitif / Censor Box (`Default: NONAKTIF [ ]`, Manual Drag-Box Blur/Pixelate/Hitam)**, & **Panic Clean** |
+| **Raster / Halftone DPI** | Saat mencentang **Halftone / Raster Sablon**, langsung muncul pilihan **DPI Raster (`72 / 150 / 300 / 600 DPI`)** & ukuran titik! |
+| **Kompres CPNS & Privasi** | **Target JPG `< 100KB / < 200KB (CPNS) / < 500KB / < 1MB / < 2MB`**, **Watermark Keamanan KTP**, **Sensor Data Sensitif / Censor Box (`Default: NONAKTIF [ ]`, Manual Drag-Box Blur/Pixelate/Hitam)**, & **Panic Clean** |
 | **Admin/User Panel & Tahan Mati Listrik** | Direktori nyata `input/` (*Sebelum Edit*), `output/` (*Sesudah Edit*), `trash/` (*Restore aman*), **tombol `Buka di Explorer / Reveal`**, **SQLite `WAL` + `IndexedDB` (`Dexie.js`)** auto-save draft & crash recovery |
-| **UX Dual Neon & PWA** | **Light (Putih + Hijau Neon `#00E65A`)** ↔ **Dark (Obsidian + Ungu Neon `#B026FF`)**, **efek seleksi teks glow neon**, **Contextual Mini-Sliders**, **Snapshot `v1/v2/v3`**, **Auto-Detect 6 Skenario**, **Help & Tutorial**, & **PWA Installable** |
+| **UX Dual Neon & PWA** | **Light (Putih + Hijau Neon `#00E65A`)** ↔ **Dark (Obsidian + Ungu Neon `#B026FF`)**, **efek seleksi teks glow neon**, **Contextual Mini-Sliders**, **Snapshot `v1/v2/v3`**, **Preset Logo/Sablon DTF**, **Help & Tutorial**, & **PWA Installable** |
 
 ---
 
@@ -81,7 +82,9 @@ Tidak perlu lagi bolak-balik ke **remove.bg**, **Vectorizer.ai**, **Upscayl/Remi
 ## Instalasi Mudah & Mode Anti-Hang Windows
 
 ### 1. Installer `.exe` / Portable ZIP (2× Klik — Tanpa Python/Git/Node.js)
-- Unduh **`OnlyMage-Setup-1.1.0-win64.exe`** atau **`OnlyMage-Portable-win64.zip`** dari halaman **GitHub Releases** *(dibangun otomatis via GitHub Actions `release-windows.yml`)*.
+Unduh langsung dari halaman **GitHub Releases** (tersedia 2 varian):
+- **`OnlyMage-Setup-1.2.0-Lite-win64.exe`** / `Portable-Lite.zip` — ukuran paling ringan (bawa `u2netp` + `silueta`), cocok kuota hemat. Bisa naik ke AI Pro 1024px lewat tombol 1-klik di Studio.
+- **`OnlyMage-Setup-1.2.0-Pro-win64.exe`** / `Portable-Pro.zip` — **siap offline 100%** dengan model tajam **`IS-Net General 1024px`** (Apache-2.0) untuk foto, produk & logo!
 - Tidak butuh hak Administrator (`PrivilegesRequired=lowest`).
 - Saat Windows login *(jika **Auto-Startup** aktif)*, **System Tray + server lokal ringan + browser** langsung terbuka dalam mode **idle hemat memori** (tanpa jendela CMD hitam, 0 model preload, *lazy import*).
 

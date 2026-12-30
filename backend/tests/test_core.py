@@ -264,9 +264,11 @@ def test_isolated_worker_mask_cache_and_controls(tmp_path: Path):
     Image.fromarray(arr, mode="RGBA").save(inp)
 
     # Disk-backed mask cache + Fast Guided Filter + Edge Choke
+    import uuid
     clear_all_caches()
-    _, info1 = remove_background(arr, model_id="auto", alpha_floor=15, edge_choke_px=1.0, unwhite=True, cache_key="pytest_ck_1")
-    _, info2 = remove_background(arr, model_id="auto", alpha_floor=20, edge_choke_px=0.5, unwhite=True, cache_key="pytest_ck_1")
+    ck = f"pytest_ck_{uuid.uuid4().hex[:10]}"
+    _, info1 = remove_background(arr, model_id="auto", alpha_floor=15, edge_choke_px=1.0, unwhite=True, cache_key=ck)
+    _, info2 = remove_background(arr, model_id="auto", alpha_floor=20, edge_choke_px=0.5, unwhite=True, cache_key=ck)
     assert info1["cache_hit"] is False
     assert info2["cache_hit"] is True
 
@@ -286,3 +288,46 @@ def test_isolated_worker_mask_cache_and_controls(tmp_path: Path):
     assert client.post("/api/jobs/nonexistent/cancel").status_code == 200
 
 
+def test_white_unmixing_modes_and_halo_metric():
+    from app.core.bg_remove import measure_white_halo, remove_solid_color_unmix
+    from app.core.inspect import inspect_image
+    from app.core.qa import evaluate_qa
+
+    # Simulate a die-cut sticker logo: transparent exterior, thick white halo, orange+navy emblem,
+    # an enclosed white stripe (large interior accent), and a small enclosed dark-text counter hole.
+    arr = np.zeros((200, 200, 4), dtype=np.uint8)
+    arr[20:180, 20:180] = [255, 255, 255, 255]  # outer white sticker border
+    arr[40:160, 40:160] = [250, 100, 40, 255]   # orange emblem
+    arr[60:115, 60:140] = [255, 255, 255, 255]  # large white stripe (kept in outer_and_gaps if big, removed in all)
+    arr[120:155, 60:140] = [10, 45, 70, 255]    # dark navy text block
+    arr[132:143, 95:105] = [255, 255, 255, 255] # small letter counter hole inside dark text
+
+    assert measure_white_halo(arr) > 0.9
+
+    # outer_and_gaps removes outer white border AND dark-text counter hole, drops white halo to 0.
+    out_outer, info_o = remove_solid_color_unmix(arr, target_hex="#FFFFFF", mode="outer_and_gaps", tolerance=28, choke_px=0.5, unmix=True)
+    assert info_o["applied"] is True
+    assert out_outer[25, 25, 3] == 0        # outer white sticker border removed
+    assert out_outer[137, 100, 3] == 0      # small dark-text counter removed
+    assert out_outer[48, 100, 3] > 200      # orange emblem kept
+    assert measure_white_halo(out_outer) < 0.05
+
+    # all removes EVERY white pixel including large interior white stripe.
+    out_all, info_a = remove_solid_color_unmix(arr, target_hex="#FFFFFF", mode="all", tolerance=28, choke_px=0.5, unmix=True)
+    assert info_a["applied"] is True
+    assert out_all[25, 25, 3] == 0
+    assert out_all[85, 100, 3] == 0         # interior white stripe removed
+    assert out_all[48, 100, 3] > 200        # orange emblem kept
+    assert measure_white_halo(out_all) < 0.05
+
+    # inspect_image flags white_logo_detected on white-backed flat logo
+    white_bg = np.full((200, 200, 3), 255, dtype=np.uint8)
+    white_bg[40:160, 40:160] = [250, 100, 40]
+    white_bg[120:155, 60:140] = [10, 45, 70]
+    insp = inspect_image(Image.fromarray(white_bg, mode="RGB"))
+    assert insp["detection"]["white_logo_detected"] is True
+    assert insp["recommended"]["white_remove_mode"] == "outer_and_gaps"
+
+    qa_res, _ = evaluate_qa(arr, out_all)
+    assert "white_edge_ratio" in qa_res["metrics"]
+    assert qa_res["metrics"]["white_edge_ratio"] < 0.05

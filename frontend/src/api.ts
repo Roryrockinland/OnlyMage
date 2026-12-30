@@ -112,7 +112,17 @@ export const api = {
       body: JSON.stringify({ name, description, recipe }),
     }),
   deletePreset: (id: string) => req(`/api/presets/${id}`, { method: 'DELETE' }),
-  models: () => req<{ catalog: Record<string, unknown>[]; custom: Record<string, unknown>[] }>('/api/models'),
+  models: () => req<{ catalog: Record<string, unknown>[]; custom: Record<string, unknown>[]; has_pro_model?: boolean }>('/api/models'),
+  saveTouchup: async (rel_path: string, blob: Blob, scope = 'output') => {
+    const fd = new FormData()
+    fd.append('scope', scope)
+    fd.append('rel_path', rel_path)
+    fd.append('file', blob, 'touchup.png')
+    return req<{ saved: boolean; rel_path: string; size_bytes: number; width: number; height: number }>('/api/touchup/save', {
+      method: 'POST',
+      body: fd,
+    })
+  },
   downloadModel: (model_id: string) =>
     req('/api/models/download', {
       method: 'POST',
