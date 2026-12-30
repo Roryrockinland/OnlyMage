@@ -22,8 +22,15 @@
 [![MCP Ready](https://img.shields.io/badge/MCP-Ready-00E65A.svg?style=for-the-badge)](backend/app/mcp_server.py)
 [![Zero API Cost](https://img.shields.io/badge/API%20Cost-Rp%200%20%2F%20Offline-B026FF.svg?style=for-the-badge)](#fitur-lengkap-v12)
 
+<br />
+<br />
+
+[![Download Pro v1.2.0 EXE](https://img.shields.io/badge/DOWNLOAD_PRO_v1.2.0_.EXE-326.6_MB_Offline_1024px-00E65A?style=for-the-badge&logo=windows&logoColor=black)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Pro-win64.exe)
+[![Download Lite v1.2.0 EXE](https://img.shields.io/badge/DOWNLOAD_LITE_v1.2.0_.EXE-170.9_MB_Ringan-B026FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Lite-win64.exe)
+[![Semua Versi & Portable](https://img.shields.io/badge/Semua_Versi_%26_Portable-v1.2.0_%7C_v1.1.0-1E293B?style=for-the-badge)](#download-langsung-windows-exe-dan-portable)
+
 Dibuat dan dirancang oleh **RORYROCKINLAND** — **Rory Prayana**  
-[Instagram @roryrockinland](https://instagram.com/roryrockinland) • [Install Otomatis](#-instalasi-otomatis-git--requirements) • [Tutorial Cepat](#-tutorial-singkat) • [Integrasi AI (MCP)](#-integrasi-ai-mcp-server)
+[Instagram @roryrockinland](https://instagram.com/roryrockinland) • [Download Langsung (.exe)](#download-langsung-windows-exe-dan-portable) • [Tutorial Cepat](#-tutorial-singkat) • [Integrasi AI (MCP)](#-integrasi-ai-mcp-server)
 
 </div>
 
@@ -79,12 +86,19 @@ Tidak perlu lagi bolak-balik ke **remove.bg**, **Vectorizer.ai**, **Upscayl/Remi
 
 ---
 
-## Instalasi Mudah & Mode Anti-Hang Windows
+## Download Langsung Windows EXE dan Portable
 
-### 1. Installer `.exe` / Portable ZIP (2× Klik — Tanpa Python/Git/Node.js)
-Unduh langsung dari halaman **GitHub Releases** (tersedia 2 varian):
-- **`OnlyMage-Setup-1.2.0-Lite-win64.exe`** / `Portable-Lite.zip` — ukuran paling ringan (bawa `u2netp` + `silueta`), cocok kuota hemat. Bisa naik ke AI Pro 1024px lewat tombol 1-klik di Studio.
-- **`OnlyMage-Setup-1.2.0-Pro-win64.exe`** / `Portable-Pro.zip` — **siap offline 100%** dengan model tajam **`IS-Net General 1024px`** (Apache-2.0) untuk foto, produk & logo!
+Tidak butuh Python, Git, Node.js, maupun hak Administrator (`PrivilegesRequired=lowest`). Cukup **klik tombol download → 2× klik install**.
+
+| Versi | Varian | Ukuran | Model AI Bawaan | Installer `.exe` (Rekomendasi) | Versi Portable `.zip` |
+|---|---|---|---|---|---|
+| **`v1.2.0` *(Terbaru)*** | **Pro *(Rekomendasi)*** | 326,6 MB | `u2netp` + `silueta` + **`IS-Net 1024px`** *(siap offline)* | [![Download Pro v1.2.0](https://img.shields.io/badge/Setup_Pro_v1.2.0_.exe-00E65A?style=for-the-badge&logo=windows&logoColor=black)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Pro-win64.exe) | [![Portable Pro v1.2.0](https://img.shields.io/badge/Portable_Pro_.zip-0F172A?style=for-the-badge)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Portable-1.2.0-Pro-win64.zip) |
+| **`v1.2.0` *(Terbaru)*** | **Lite** *(Hemat Kuota)* | 170,9 MB | `u2netp` + `silueta` *(upgrade 1024px 1-klik di Studio)* | [![Download Lite v1.2.0](https://img.shields.io/badge/Setup_Lite_v1.2.0_.exe-B026FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Lite-win64.exe) | [![Portable Lite v1.2.0](https://img.shields.io/badge/Portable_Lite_.zip-0F172A?style=for-the-badge)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Portable-1.2.0-Lite-win64.zip) |
+| **`v1.1.0`** *(Lama)* | Lite | 170,9 MB | `u2netp` + `silueta` *(sebelum fitur Anti-Halo & Magic Wand)* | [![Download v1.1.0](https://img.shields.io/badge/Setup_v1.1.0_.exe-475569?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.1.0/OnlyMage-Setup-1.1.0-win64.exe) | [![Portable v1.1.0](https://img.shields.io/badge/Portable_v1.1.0_.zip-334155?style=for-the-badge)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.1.0/OnlyMage-Portable-win64.zip) |
+
+> Lihat semua rilis & catatan perubahan di halaman [**GitHub Releases OnlyMage**](https://github.com/Roryrockinland/OnlyMage/releases).  
+> **Bingung pilih mana?** Pilih **`Setup Pro v1.2.0 .exe`** agar hasil potongan foto & logo langsung tajam 1024px **tanpa download model lagi**.
+
 - Tidak butuh hak Administrator (`PrivilegesRequired=lowest`).
 - Saat Windows login *(jika **Auto-Startup** aktif)*, **System Tray + server lokal ringan + browser** langsung terbuka dalam mode **idle hemat memori** (tanpa jendela CMD hitam, 0 model preload, *lazy import*).
 

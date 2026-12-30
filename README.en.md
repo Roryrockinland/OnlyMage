@@ -22,8 +22,15 @@
 [![MCP Ready](https://img.shields.io/badge/MCP-Ready-00E65A.svg?style=for-the-badge)](backend/app/mcp_server.py)
 [![Zero API Cost](https://img.shields.io/badge/API%20Cost-Free%20%2F%20Offline-B026FF.svg?style=for-the-badge)](#full-features-v12)
 
+<br />
+<br />
+
+[![Download Pro v1.2.0 EXE](https://img.shields.io/badge/DOWNLOAD_PRO_v1.2.0_.EXE-326.6_MB_Offline_1024px-00E65A?style=for-the-badge&logo=windows&logoColor=black)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Pro-win64.exe)
+[![Download Lite v1.2.0 EXE](https://img.shields.io/badge/DOWNLOAD_LITE_v1.2.0_.EXE-170.9_MB_Lightweight-B026FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Lite-win64.exe)
+[![All Versions & Portable](https://img.shields.io/badge/All_Versions_%26_Portable-v1.2.0_%7C_v1.1.0-1E293B?style=for-the-badge)](#direct-download-windows-exe-and-portable)
+
 Designed & built by **RORYROCKINLAND** — **Rory Prayana**  
-[Instagram @roryrockinland](https://instagram.com/roryrockinland) • [Auto Install](#-automated-installation-git--requirements) • [Quick Guide](#-quick-workflow) • [AI Integration (MCP)](#-ai-integration-mcp-server)
+[Instagram @roryrockinland](https://instagram.com/roryrockinland) • [Direct Download (.exe)](#direct-download-windows-exe-and-portable) • [Quick Guide](#-quick-workflow) • [AI Integration (MCP)](#-ai-integration-mcp-server)
 
 </div>
 
@@ -81,12 +88,19 @@ Standard AI cutout models often fail on "fake PNG" images where gray/white check
 
 ---
 
-## Easy Installation & Windows Anti-Hang Mode
+## Direct Download Windows EXE and Portable
 
-### 1. Windows Installer `.exe` / Portable ZIP (Double-Click — No Python/Git/Node.js)
-Download directly from **GitHub Releases** (2 variants available):
-- **`OnlyMage-Setup-1.2.0-Lite-win64.exe`** / `Portable-Lite.zip` — smallest download (`u2netp` + `silueta`), with a 1-click **Upgrade to AI Pro (1024px)** banner inside Studio.
-- **`OnlyMage-Setup-1.2.0-Pro-win64.exe`** / `Portable-Pro.zip` — **100% offline-ready** with the sharp **`IS-Net General 1024px`** (Apache-2.0) model pre-bundled for photos, products & logos!
+No Python, Git, Node.js, or Administrator rights required (`PrivilegesRequired=lowest`). Just **click download → double-click to install**.
+
+| Version | Variant | Size | Bundled AI Models | Installer `.exe` (Recommended) | Portable `.zip` |
+|---|---|---|---|---|---|
+| **`v1.2.0` *(Latest)*** | **Pro *(Recommended)*** | 326.6 MB | `u2netp` + `silueta` + **`IS-Net 1024px`** *(offline-ready)* | [![Download Pro v1.2.0](https://img.shields.io/badge/Setup_Pro_v1.2.0_.exe-00E65A?style=for-the-badge&logo=windows&logoColor=black)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Pro-win64.exe) | [![Portable Pro v1.2.0](https://img.shields.io/badge/Portable_Pro_.zip-0F172A?style=for-the-badge)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Portable-1.2.0-Pro-win64.zip) |
+| **`v1.2.0` *(Latest)*** | **Lite** *(Small Size)* | 170.9 MB | `u2netp` + `silueta` *(1-click 1024px upgrade in Studio)* | [![Download Lite v1.2.0](https://img.shields.io/badge/Setup_Lite_v1.2.0_.exe-B026FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Setup-1.2.0-Lite-win64.exe) | [![Portable Lite v1.2.0](https://img.shields.io/badge/Portable_Lite_.zip-0F172A?style=for-the-badge)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.2.0/OnlyMage-Portable-1.2.0-Lite-win64.zip) |
+| **`v1.1.0`** *(Previous)* | Lite | 170.9 MB | `u2netp` + `silueta` *(prior to Anti-Halo & Magic Wand)* | [![Download v1.1.0](https://img.shields.io/badge/Setup_v1.1.0_.exe-475569?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.1.0/OnlyMage-Setup-1.1.0-win64.exe) | [![Portable v1.1.0](https://img.shields.io/badge/Portable_v1.1.0_.zip-334155?style=for-the-badge)](https://github.com/Roryrockinland/OnlyMage/releases/download/v1.1.0/OnlyMage-Portable-win64.zip) |
+
+> Browse all releases & changelogs on [**OnlyMage GitHub Releases**](https://github.com/Roryrockinland/OnlyMage/releases).  
+> **Not sure which one to pick?** Choose **`Setup Pro v1.2.0 .exe`** for crisp 1024px photo & logo cutouts **offline out of the box**.
+
 - No Administrator rights required (`PrivilegesRequired=lowest`).
 - When **Auto-Startup** is enabled on Windows login, the **System Tray + lightweight local server + browser** launch immediately in **low-RAM idle mode** (no black CMD window, zero model preload, lazy imports).
 
