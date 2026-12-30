@@ -329,13 +329,30 @@ export const McpPage: React.FC<{
     null,
     2
   )
+  const [projectRoot, setProjectRoot] = useState<string>('')
+  useEffect(() => {
+    api.doctor().then((d: any) => {
+      if (d?.project_root) setProjectRoot(String(d.project_root))
+    }).catch(() => {})
+  }, [])
+  const isWin = projectRoot.includes('\\')
+  const pyExe = projectRoot
+    ? isWin
+      ? `${projectRoot}\\.venv\\Scripts\\python.exe`
+      : `${projectRoot}/.venv/bin/python`
+    : '<PATH_KE_ONLYMAGE>/.venv/Scripts/python.exe'
+  const backendCwd = projectRoot
+    ? isWin
+      ? `${projectRoot}\\backend`
+      : `${projectRoot}/backend`
+    : '<PATH_KE_ONLYMAGE>/backend'
   const localJson = JSON.stringify(
     {
       mcpServers: {
         onlymage: {
-          command: 'e:\\project\\background remover\\.venv\\Scripts\\python.exe',
+          command: pyExe,
           args: ['-m', 'app.mcp_server'],
-          cwd: 'e:\\project\\background remover\\backend',
+          cwd: backendCwd,
         },
       },
     },
@@ -407,10 +424,50 @@ export const DoctorPage: React.FC<{
 }> = ({ lang, notify, onRefreshStats }) => {
   const t = (idText: string, enText: string) => (lang === 'id' ? idText : enText)
   const [info, setInfo] = useState<any>(null)
+  const [autoState, setAutoState] = useState<{
+    enabled: boolean
+    supported: boolean
+    mechanism: string
+    open_browser_on_startup: boolean
+  } | null>(null)
+  const [autoBusy, setAutoBusy] = useState(false)
+  const [unloadBusy, setUnloadBusy] = useState(false)
 
   useEffect(() => {
-    api.doctor().then(setInfo).catch(() => {})
+    api.doctor().then((d: any) => {
+      setInfo(d)
+      if (d?.autostart) setAutoState(d.autostart)
+    }).catch(() => {})
   }, [])
+
+  const toggleAutostart = async (nextEnabled: boolean, openBrowser = true) => {
+    try {
+      setAutoBusy(true)
+      const res = await api.setAutostart(nextEnabled, openBrowser, 8000)
+      setAutoState(res)
+      notify(
+        res.enabled
+          ? t('Auto-startup diaktifkan! OnlyMage siap otomatis saat Windows login (mode idle hemat RAM).', 'Auto-startup enabled! OnlyMage starts automatically on login (low-RAM idle).')
+          : t('Auto-startup dinonaktifkan.', 'Auto-startup disabled.')
+      )
+    } catch (e: any) {
+      notify(e.message || 'Gagal mengatur auto-startup', 'err')
+    } finally {
+      setAutoBusy(false)
+    }
+  }
+
+  const handleUnloadModels = async () => {
+    try {
+      setUnloadBusy(true)
+      await api.unloadModels()
+      notify(t('RAM model & worker idle berhasil dikosongkan!', 'Model RAM & idle workers cleared!'))
+    } catch (e: any) {
+      notify(e.message || 'Gagal mengosongkan RAM', 'err')
+    } finally {
+      setUnloadBusy(false)
+    }
+  }
 
   const panicClean = async () => {
     if (!window.confirm(t('Bersihkan SEMUA cache temp, isi Trash, seluruh History SQLite, DAN IndexedDB browser?', 'Wipe ALL temp cache, Trash items, SQLite history, AND browser IndexedDB?'))) return
@@ -423,9 +480,18 @@ export const DoctorPage: React.FC<{
   return (
     <div className="space-y-4 max-w-4xl">
       <div className="om-card p-5 space-y-3">
-        <h2 className="font-bold text-base flex items-center gap-2">
-          <Activity className="w-5 h-5 om-accent-text" /> {t('OnlyMage Doctor (Diagnostik Sistem)', 'OnlyMage Doctor (System Diagnostics)')}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-bold text-base flex items-center gap-2">
+            <Activity className="w-5 h-5 om-accent-text" /> {t('OnlyMage Doctor (Diagnostik Sistem)', 'OnlyMage Doctor (System Diagnostics)')}
+          </h2>
+          <button
+            onClick={handleUnloadModels}
+            disabled={unloadBusy}
+            className="px-3 py-1.5 rounded-xl border border-[var(--accent)] om-accent-text text-xs font-bold hover:bg-[var(--accent-soft)] disabled:opacity-50"
+          >
+            {unloadBusy ? t('Membersihkan...', 'Freeing...') : t('Kosongkan RAM Model', 'Free Model RAM')}
+          </button>
+        </div>
         {!info ? (
           <div className="text-xs opacity-65">{t('Memeriksa hardware & library...', 'Checking hardware & libraries...')}</div>
         ) : (
@@ -434,6 +500,9 @@ export const DoctorPage: React.FC<{
               <div className="font-bold flex items-center gap-1.5 mb-1"><Cpu className="w-3.5 h-3.5 om-accent-text" /> Hardware</div>
               <div>OS: <b>{info.os}</b> ({info.arch})</div>
               <div>Python: <b>{info.python}</b> • CPU: <b>{info.cpu_count} cores</b></div>
+              <div>RAM: <b>{info.ram_total_gb ?? '?'} GB</b> ({t('tersedia', 'free')}: <b>{info.ram_available_gb ?? '?'} GB</b>)</div>
+              <div>{t('Profil Otomatis', 'Auto Profile')}: <b className="om-accent-text">{info.profile?.tier ?? 'Balanced'}</b> (cap <b>{info.ram_budget_mb ?? '?'} MB</b>/worker)</div>
+              <div>{t('Batas Aman', 'Safe Caps')}: <b>{info.safe_onnx_threads ?? '?'} threads</b> • <b>{info.safe_max_side ?? '?'} px</b></div>
               <div>GPU: <b>{info.gpu?.available ? `${info.gpu.name} (${info.gpu.memory})` : 'CPU Mode'}</b></div>
               <div>{t('Provider ONNX', 'ONNX Provider')}: <b className="om-accent-text">{info.recommended_provider}</b></div>
               <div>{t('Disk Kosong', 'Free Disk')}: <b>{info.disk_free_gb} GB</b></div>
@@ -443,7 +512,16 @@ export const DoctorPage: React.FC<{
               <div>Ollama: <b>{info.ollama?.available ? `${t('Aktif', 'Active')} (${info.ollama.models?.length || 0} models)` : t('Opsional (tidak aktif)', 'Optional (inactive)')}</b></div>
               <div>Real-ESRGAN Vulkan: <b>{info.binaries?.realesrgan_vulkan ? t('Terpasang ✓', 'Installed ✓') : 'Fallback Lanczos'}</b></div>
               <div>Potrace: <b>{info.binaries?.potrace ? t('Terpasang ✓', 'Installed ✓') : 'Fallback OpenCV'}</b></div>
+              <div>Web UI (<code>frontend/dist</code>): <b>{info.frontend_built ? t('Siap ✓', 'Ready ✓') : t('Belum dibangun', 'Not built')}</b></div>
               <div>{t('Model AI Terpasang', 'Installed AI Models')}: <b>{info.installed_models?.length || 0}</b></div>
+              {(!info.installed_models || info.installed_models.length === 0) && (
+                <div className="mt-1.5 p-2 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300 font-semibold">
+                  {t(
+                    'Belum ada model AI ONNX! Buka tab "Model & Tools" lalu download IS-Net atau U²-Netp agar hapus background bersih total.',
+                    'No ONNX AI model installed yet! Open "Models & Tools" and download IS-Net or U²-Netp for clean cutouts.'
+                  )}
+                </div>
+              )}
             </div>
             <div className="sm:col-span-2 p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
               <div className="font-bold mb-2">{t('Library Inti', 'Core Libraries')}</div>
@@ -455,6 +533,53 @@ export const DoctorPage: React.FC<{
                 ))}
               </div>
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* Auto-Startup Card */}
+      <div className="om-card p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-bold text-sm">
+              {t('Auto-Startup (Otomatis Saat PC Login)', 'Auto-Startup (Run Automatically on Login)')}
+            </div>
+            <p className="text-xs opacity-70 mt-0.5">
+              {t(
+                'Jalankan server OnlyMage secara diam-diam (tanpa jendela CMD hitam, prioritas rendah anti-hang) saat komputer menyala. Tidak perlu hak Administrator.',
+                'Start OnlyMage silently in the background (no black CMD window, low CPU priority) when you log in. No Administrator rights required.'
+              )}
+            </p>
+          </div>
+          {autoState && (
+            <span className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-full ${autoState.enabled ? 'bg-[var(--accent-soft)] om-accent-text border border-[var(--accent)]' : 'bg-[var(--surface)] border border-[var(--border)] opacity-75'}`}>
+              {autoState.enabled ? t('AKTIF', 'ON') : t('NONAKTIF', 'OFF')}
+            </span>
+          )}
+        </div>
+        {autoState && (
+          <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
+            <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border)] cursor-pointer">
+              <input
+                type="checkbox"
+                className="om-checkbox"
+                checked={autoState.enabled}
+                disabled={autoBusy || !autoState.supported}
+                onChange={(e) => toggleAutostart(e.target.checked, autoState.open_browser_on_startup)}
+              />
+              <span className="font-semibold">{t('Aktifkan Auto-Startup', 'Enable Auto-Startup')}</span>
+            </label>
+            <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border)] cursor-pointer">
+              <input
+                type="checkbox"
+                className="om-checkbox"
+                checked={autoState.open_browser_on_startup}
+                disabled={autoBusy || !autoState.enabled}
+                onChange={(e) => toggleAutostart(true, e.target.checked)}
+              />
+              <span>{t('Buka browser otomatis saat login', 'Auto-open browser on login')}</span>
+            </label>
+            <span className="text-[11px] opacity-60 font-mono">{autoState.mechanism}</span>
           </div>
         )}
       </div>

@@ -78,12 +78,12 @@ def build_sticker_border(
     alpha = padded[:, :, 3]
     fg = (alpha > 30).astype(np.uint8)
 
-    k = max(3, (width_px * 2 + 1) | 1)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    dilated = cv2.dilate(fg, kernel, iterations=1)
-    smooth = cv2.GaussianBlur((dilated * 255).astype(np.uint8), (5, 5), 0)
-    _, border_alpha = cv2.threshold(smooth, 110, 255, cv2.THRESH_BINARY)
-    border_alpha = cv2.GaussianBlur(border_alpha, (3, 3), 0)
+    # Fast O(H*W) Euclidean distance transform regardless of border width (smooth rounded corners!).
+    dist_out = cv2.distanceTransform((1 - fg).astype(np.uint8), cv2.DIST_L2, 5)
+    # Anti-aliased 1.5px soft transition at exact radius `width_px`.
+    border_alpha = np.clip((float(width_px) + 0.75 - dist_out) / 1.5, 0.0, 1.0)
+    border_alpha = (border_alpha * 255.0).astype(np.uint8)
+    border_alpha[fg == 1] = 255
 
     r, g, b = hex_to_rgb(color_hex)
     border_layer = np.zeros_like(padded)
@@ -146,19 +146,20 @@ def apply_halftone(rgba: np.ndarray, dot_size: int = 8, dpi: int = 300) -> np.nd
     alpha = rgba[:, :, 3]
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
-    # Adjust dot pitch gently relative to DPI (72 = coarse retro, 600 = ultra-fine print screen)
     dpi_factor = {72: 1.5, 150: 1.15, 300: 1.0, 600: 0.7}.get(int(dpi), 1.0)
     step = max(3, int(round(max(4, int(dot_size)) * dpi_factor)))
-    for y in range(0, h, step):
-        for x in range(0, w, step):
-            patch_a = alpha[y : y + step, x : x + step]
-            if np.mean(patch_a) < 30:
-                continue
-            lum = float(np.mean(gray[y : y + step, x : x + step])) / 255.0
-            radius = max(0.0, (1.0 - lum) * (step * 0.52))
-            if radius > 0.5:
-                cx, cy = x + step / 2.0, y + step / 2.0
-                draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=(15, 15, 20, 255))
+    gh = max(1, (h + step - 1) // step)
+    gw = max(1, (w + step - 1) // step)
+    gray_grid = cv2.resize(gray, (gw, gh), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    alpha_grid = cv2.resize(alpha, (gw, gh), interpolation=cv2.INTER_AREA)
+
+    ys, xs = np.where(alpha_grid >= 30)
+    for gy, gx in zip(ys.tolist(), xs.tolist()):
+        radius = (1.0 - float(gray_grid[gy, gx])) * (step * 0.52)
+        if radius > 0.5:
+            cx = gx * step + step * 0.5
+            cy = gy * step + step * 0.5
+            draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=(15, 15, 20, 255))
     return np.array(canvas)
 
 
@@ -320,8 +321,14 @@ def spot_color_separation(rgba: np.ndarray, max_colors: int = 4) -> list[tuple[s
 
     h, w = rgba.shape[:2]
     all_rgb = rgba[:, :, :3].astype(np.float32)
-    dists = np.stack([np.linalg.norm(all_rgb - c[None, None, :], axis=2) for c in centers], axis=0)
-    assign = np.argmin(dists, axis=0)
+    assign = np.zeros((h, w), dtype=np.int32)
+    best_dist_sq = np.full((h, w), np.inf, dtype=np.float32)
+    for idx_c, c in enumerate(centers):
+        diff = all_rgb - c[None, None, :]
+        dist_sq = diff[:, :, 0] * diff[:, :, 0] + diff[:, :, 1] * diff[:, :, 1] + diff[:, :, 2] * diff[:, :, 2]
+        better = dist_sq < best_dist_sq
+        assign[better] = idx_c
+        best_dist_sq[better] = dist_sq[better]
 
     plates: list[tuple[str, np.ndarray]] = []
     for i, c in enumerate(centers):

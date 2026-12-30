@@ -31,14 +31,16 @@ def evaluate_qa(
         warnings.append("Terdapat cukup banyak pixel semi-transparan di tepi; aktifkan Defringe jika terlihat halo.")
         heatmap[semi] = [255, 165, 0, 120]
 
-    # Check tiny stray dust specks floating outside subject.
+    # Check tiny stray dust specks floating outside subject (vectorized LUT — instant even with 50k specks).
     fg = (alpha > 20).astype(np.uint8)
     nl, cl, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
     dust = 0
-    for i in range(1, nl):
-        if stats[i, cv2.CC_STAT_AREA] <= 12:
-            dust += 1
-            heatmap[cl == i] = [255, 40, 80, 180]
+    if nl > 1:
+        dust_lut = stats[:, cv2.CC_STAT_AREA] <= 12
+        dust_lut[0] = False
+        dust = int(np.sum(dust_lut))
+        if dust > 0:
+            heatmap[dust_lut[cl]] = [255, 40, 80, 180]
     if dust > 15:
         score -= 8
         warnings.append(f"Terdeteksi {dust} bintik kecil sisa latar.")

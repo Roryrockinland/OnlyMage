@@ -13,20 +13,21 @@ from app.config import VAULT_DB_PATH, ensure_dirs
 _LOCK = threading.Lock()
 
 
-def _connect() -> sqlite3.Connection:
+def _connect(set_wal: bool = False) -> sqlite3.Connection:
     ensure_dirs()
     conn = sqlite3.connect(str(VAULT_DB_PATH), check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
-    # Crash-safe durability against sudden power loss (mati listrik)!
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=FULL;")
+    if set_wal:
+        conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
 
 def init_db() -> None:
     with _LOCK:
-        conn = _connect()
+        conn = _connect(set_wal=True)
         try:
             conn.executescript(
                 """

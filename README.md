@@ -78,39 +78,63 @@ Tidak perlu lagi bolak-balik ke **remove.bg**, **Vectorizer.ai**, **Upscayl/Remi
 
 ---
 
-## Instalasi Otomatis (Git & `requirements.txt`)
+## Instalasi Mudah & Mode Anti-Hang Windows
 
-### 1 Klik Clone + Auto-Install (Windows)
+### 1. Installer `.exe` / Portable ZIP (2× Klik — Tanpa Python/Git/Node.js)
+- Unduh **`OnlyMage-Setup-1.1.0-win64.exe`** atau **`OnlyMage-Portable-win64.zip`** dari halaman **GitHub Releases** *(dibangun otomatis via GitHub Actions `release-windows.yml`)*.
+- Tidak butuh hak Administrator (`PrivilegesRequired=lowest`).
+- Saat Windows login *(jika **Auto-Startup** aktif)*, **System Tray + server lokal ringan + browser** langsung terbuka dalam mode **idle hemat memori** (tanpa jendela CMD hitam, 0 model preload, *lazy import*).
+
+**Menu Klik Kanan System Tray:**
+- **Buka OnlyMage (Browser)** *(atau klik kiri ikon tray)*
+- **Server ON / OFF** — matikan server kapan saja untuk melepas port & RAM total
+- **Auto-Startup ON / OFF** — sinkron dengan Registry `HKCU\Run` & tab **Doctor & Privasi**
+- **Kosongkan RAM Model** — buang sesi ONNX & worker idle seketika
+- **Buka Folder Hasil** / **Buka File Log**
+- **Quit** — hentikan semua worker & server dengan bersih
+
+### 2. Install dari Source — Windows
 ```bat
-scripts\clone_and_install.bat
-```
-Atau lewat terminal:
-```bat
-git clone https://github.com/roryrockinland/OnlyMage.git
+git clone https://github.com/Roryrockinland/OnlyMage.git
 cd OnlyMage
 scripts\install.bat
-scripts\start.bat
+scripts\start_tray.bat
 ```
+- `scripts\install.bat` otomatis memakai `uv` atau fallback ke `python -m venv` + `pip --prefer-binary`, membangun `frontend\dist` jika Node.js tersedia, dan memasang model profil `lite` (`u2netp` ~4.6 MB).
+- **Tips kualitas remove background jauh lebih bersih (rambut/produk/latar putih):**
+  ```bat
+  scripts\install.bat --standard
+  ```
+  *(atau download **`IS-Net General Use`** / **`BiRefNet General Lite`** dari tab **Model & Tools**).*
+- **Auto-Startup Windows manual:** `scripts\enable_autostart.bat` (nonaktifkan: `scripts\disable_autostart.bat`).
+- **Mode terminal klasik:** `scripts\start.bat` (bisa ganti port: `scripts\start.bat 8001`).
 
-### macOS / Linux
+### 3. macOS / Linux
 ```bash
-git clone https://github.com/roryrockinland/OnlyMage.git
+git clone https://github.com/Roryrockinland/OnlyMage.git
 cd OnlyMage
-chmod +x scripts/install.sh scripts/start.sh scripts/clone_and_install.sh
+chmod +x scripts/install.sh scripts/start.sh scripts/clone_and_install.sh scripts/enable_autostart.sh scripts/disable_autostart.sh
 ./scripts/install.sh
 ./scripts/start.sh
 ```
+*(Gunakan `./scripts/install.sh --standard` untuk kualitas cutout lebih tajam, dan `./scripts/enable_autostart.sh` untuk auto-startup.)*
 
-### Manual dengan `pip` & Docker
+### 4. Manual dengan `pip` & Docker
 ```bash
 pip install -r requirements.txt
-cd backend && python -m app.cli doctor && python -m app.cli serve --host 127.0.0.1 --port 8000 --open-browser
+cd backend && python -m app.cli doctor && python -m app.cli tray --open-browser
 ```
 ```bash
 docker compose up --build
 ```
 
-Buka **`http://127.0.0.1:8000`** → semua dependensi inti (termasuk **`pymatting`** & **`onnxruntime`**) sudah otomatis terpasang & terverifikasi hijau di tab **Doctor & Privasi**.
+### Proteksi Anti-Hang & Performa Cepat
+- **Isolated Worker Subprocess + Windows Job Object:** setiap job berjalan di proses terpisah dengan batas keras RAM & watchdog timeout (`150 dtk`), sehingga Windows Explorer, mouse, dan Task Manager **tidak pernah hang**. Setelah job selesai, worker langsung keluar & mengembalikan 100% RAM ke OS.
+- **CPU Anti-Freeze:** `BELOW_NORMAL_PRIORITY_CLASS`, `allow_spinning=0`, batas `OMP/OPENBLAS/MKL` otomatis, dan *DirectML* iGPU dijadikan opt-in (`ONLYMAGE_USE_DIRECTML=1`) agar tidak memicu *GPU TDR freeze*.
+- **Auto-Profile `Eco / Balanced / Pro`:** batas thread & resolusi menyesuaikan RAM komputer; `pymatting` dijadikan opsional (`pip install ".[matting]"` / `ONLYMAGE_ENABLE_PYMATTING=1`).
+- **Cepat & Bersih Total:** *Fast Guided Filter* (O(N)), **Alpha Floor**, **Un-White / Defringe**, **Edge Choke**, **Disk Mask Cache LRU** (edit lanjutan tidak re-run AI), **Idle Auto-Unload**, dan **Progress WebSocket + tombol Batal**.
+
+Buka **`http://127.0.0.1:8000`** → semua status RAM, profil, auto-startup, dan model terverifikasi di tab **Doctor & Privasi**.
 
 ---
 

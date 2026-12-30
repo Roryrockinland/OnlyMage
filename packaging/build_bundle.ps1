@@ -1,0 +1,84 @@
+# Build OnlyMage Windows Portable Bundle (Embeddable Python 3.12 + prebuilt wheels + frontend/dist)
+# Output:
+#   dist\OnlyMage\                        (staged folder for Inno Setup installer.iss)
+#   dist\OnlyMage-Portable-win64.zip      (2x-click portable archive)
+
+param(
+    [string]$PythonVersion = "3.12.8",
+    [switch]$SkipModel
+)
+
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+
+$DistRoot = Join-Path $Root "dist"
+$Stage = Join-Path $DistRoot "OnlyMage"
+$PyDir = Join-Path $Stage "python"
+$ZipOut = Join-Path $DistRoot "OnlyMage-Portable-win64.zip"
+
+Write-Host "==> [1/6] Cleaning staging folder..." -ForegroundColor Green
+if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
+if (Test-Path $ZipOut) { Remove-Item -Force $ZipOut }
+New-Item -ItemType Directory -Force -Path $Stage, $PyDir | Out-Null
+
+Write-Host "==> [2/6] Building React frontend (frontend/dist)..." -ForegroundColor Green
+Push-Location (Join-Path $Root "frontend")
+if (Test-Path "package-lock.json") {
+    npm ci --no-audit --no-fund
+} else {
+    npm install --no-audit --no-fund
+}
+npm run build
+Pop-Location
+
+Write-Host "==> [3/6] Downloading Python $PythonVersion Embeddable (win-amd64)..." -ForegroundColor Green
+$PyZipUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
+$PyZip = Join-Path $DistRoot "python-embed.zip"
+Invoke-WebRequest -Uri $PyZipUrl -OutFile $PyZip -UseBasicParsing
+Expand-Archive -Path $PyZip -DestinationPath $PyDir -Force
+Remove-Item -Force $PyZip
+
+# Enable site-packages and add ..\backend to python312._pth
+$PthFile = Get-ChildItem -Path $PyDir -Filter "python*._pth" | Select-Object -First 1
+if (-not $PthFile) { throw "Cannot find python*._pth in $PyDir" }
+$PthContent = @(
+    $PthFile.BaseName + ".zip",
+    ".",
+    "..\backend",
+    "Lib\site-packages",
+    "import site"
+) -join "`r`n"
+Set-Content -Path $PthFile.FullName -Value $PthContent -Encoding ASCII
+
+Write-Host "==> [4/6] Installing pip & prebuilt wheels from requirements.txt..." -ForegroundColor Green
+$GetPip = Join-Path $DistRoot "get-pip.py"
+Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile $GetPip -UseBasicParsing
+& (Join-Path $PyDir "python.exe") $GetPip --no-warn-script-location
+Remove-Item -Force $GetPip
+
+& (Join-Path $PyDir "python.exe") -m pip install --no-cache-dir --prefer-binary --no-warn-script-location -r (Join-Path $Root "requirements.txt")
+
+Write-Host "==> [5/6] Copying application files..." -ForegroundColor Green
+Copy-Item (Join-Path $Root "BRANDING.json"), (Join-Path $Root "LICENSE"), (Join-Path $Root "README.md"), (Join-Path $Root "README.en.md"), (Join-Path $Root "requirements.txt") -Destination $Stage
+Copy-Item -Recurse (Join-Path $Root "backend") -Destination (Join-Path $Stage "backend")
+Copy-Item -Recurse (Join-Path $Root "scripts") -Destination (Join-Path $Stage "scripts")
+Copy-Item -Recurse (Join-Path $Root "assets") -Destination (Join-Path $Stage "assets")
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "frontend") | Out-Null
+Copy-Item -Recurse (Join-Path $Root "frontend\dist") -Destination (Join-Path $Stage "frontend\dist")
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "models"), (Join-Path $Stage "models\custom"), (Join-Path $Stage "bin"), (Join-Path $Stage "workspace") | Out-Null
+
+# Remove dev caches/tests from bundle
+Get-ChildItem -Path $Stage -Recurse -Include "__pycache__",".pytest_cache" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path (Join-Path $Stage "backend\tests")) {
+    Remove-Item -Recurse -Force (Join-Path $Stage "backend\tests")
+}
+
+if (-not $SkipModel) {
+    Write-Host "==> [5b/6] Downloading lightweight default model (u2netp ~4.6 MB)..." -ForegroundColor Green
+    & (Join-Path $PyDir "python.exe") (Join-Path $Stage "scripts\download_models.py") --profile lite
+}
+
+Write-Host "==> [6/6] Creating portable archive $ZipOut ..." -ForegroundColor Green
+Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $ZipOut -CompressionLevel Optimal
+Write-Host "DONE! Portable bundle ready: $ZipOut" -ForegroundColor Cyan

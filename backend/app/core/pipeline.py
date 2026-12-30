@@ -5,13 +5,15 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.config import OUTPUT_DIR, TEMP_DIR
 from app.core.bg_remove import defringe_edges, remove_background, remove_chroma_key
 from app.core.checkerboard import remove_checkerboard
 from app.core.document import auto_layout_sheet, scan_document
+from app.core.hardware import get_safe_max_side, get_safe_onnx_threads
 from app.core.exporter import (
     atomic_write_bytes,
     atomic_write_text,
@@ -177,13 +179,27 @@ def run_pipeline(
             progress_cb(pct, msg)
 
     report(5, "Membaca & menganalisis gambar...")
-    img = Image.open(input_path)
-    orig_rgba = np.array(img.convert("RGBA"))
-    inspect_info = inspect_image(img, file_size_bytes=input_path.stat().st_size)
+    cv2.setNumThreads(get_safe_onnx_threads())
+    with Image.open(input_path) as raw_img:
+        img = ImageOps.exif_transpose(raw_img)
+        inspect_info = inspect_image(img, file_size_bytes=input_path.stat().st_size)
+        orig_rgba = np.array(img.convert("RGBA"))
+
+    # Guard against gigantic camera photos (e.g. 6000x4000 / 24MP+) hanging low-RAM machines.
+    safe_max_side = get_safe_max_side(for_upscale=False)
+    oh, ow = orig_rgba.shape[:2]
+    resized_for_ram = False
+    if max(oh, ow) > safe_max_side:
+        sc = safe_max_side / max(oh, ow)
+        nw, nh = max(1, int(round(ow * sc))), max(1, int(round(oh * sc)))
+        orig_rgba = cv2.resize(orig_rgba, (nw, nh), interpolation=cv2.INTER_AREA)
+        resized_for_ram = True
 
     work = orig_rgba.copy()
     steps_applied: list[str] = []
     details: dict[str, Any] = {}
+    if resized_for_ram:
+        details["resized_for_ram"] = {"from": [int(ow), int(oh)], "to": [int(work.shape[1]), int(work.shape[0])], "limit": safe_max_side}
     psd_layers: list[tuple[str, np.ndarray, bool]] = [("Original (Backup)", orig_rgba, False)]
 
     pf = recipe["pre_fix"]
@@ -243,18 +259,24 @@ def run_pipeline(
         work = inpaint_corner_patch(work, corner=str(pf.get("corner_target", "bottom-left")))
         steps_applied.append("CornerClean")
 
+    checker_cleaned = False
     if bg.get("anti_checkerboard") and not bg.get("neon_glow") and not pf.get("doc_scan"):
         report(32, "Mendeteksi & menghapus kotak-kotak palsu...")
+        force_ck = recipe.get("mode") == "checkerboard" or bool(bg.get("checker_colors"))
+        pre_ck = None if (pf.get("deskew") or pf.get("un_jpeg") or pf.get("moire_clean") or pf.get("signature_mode") or pf.get("corner_clean")) else inspect_info.get("detection", {}).get("fake_checkerboard")
         work, ck_info = remove_checkerboard(
             work,
             tolerance=float(bg.get("checker_tolerance", 24)),
             remove_holes=bool(bg.get("remove_holes", True)),
             defringe=bool(bg.get("defringe", True)),
             custom_colors=bg.get("checker_colors") or None,
+            force=force_ck,
+            precomputed_info=pre_ck,
         )
         details["checkerboard"] = ck_info
         if ck_info.get("applied") and ck_info.get("removed_ratio", 0) > 0.01:
             steps_applied.append("Anti-Checkerboard")
+            checker_cleaned = ck_info.get("removed_ratio", 0) > 0.05
 
     if bg.get("chroma_key") and not bg.get("neon_glow"):
         report(40, "Menghapus Chroma Key / multi-warna...")
@@ -267,17 +289,24 @@ def run_pipeline(
         details["chroma_key"] = ch_info
         steps_applied.append("ChromaKey")
 
-    if bg.get("ai_cutout") and not bg.get("neon_glow") and not pf.get("doc_scan"):
+    skip_ai_after_checker = checker_cleaned and recipe.get("mode", "auto") == "auto"
+    if bg.get("ai_cutout") and not bg.get("neon_glow") and not pf.get("doc_scan") and not skip_ai_after_checker:
         report(50, "Menjalankan AI Cutout Remove Background...")
+        st_in = input_path.stat()
+        cache_key = None if (pf.get("deskew") or pf.get("un_jpeg") or pf.get("moire_clean") or pf.get("signature_mode") or pf.get("corner_clean") or checker_cleaned) else f"{input_path.resolve()}|{st_in.st_mtime}|{st_in.st_size}"
         work, bg_info = remove_background(
             work,
             model_id=str(bg.get("model", "auto")),
             defringe=bool(bg.get("defringe", True)),
             alpha_matting=bool(bg.get("alpha_matting", True)),
+            alpha_floor=int(bg.get("alpha_floor", 12)),
+            edge_choke_px=float(bg.get("edge_choke_px", 0.0)),
+            unwhite=bool(bg.get("unwhite", True)),
+            cache_key=cache_key,
         )
         details["bg_remove"] = bg_info
         steps_applied.append(f"Cutout:{bg_info['engine_used']}")
-    elif bg.get("defringe"):
+    elif bg.get("defringe") and not skip_ai_after_checker:
         work = defringe_edges(work, strength=0.6)
 
     # Step 3: Make HD (Enhance)
@@ -406,6 +435,15 @@ def run_pipeline(
     # Step 6: Auto-QA & Heatmap
     report(88, "Menghitung Skor Kualitas (Auto-QA)...")
     qa_report, heatmap_rgba = evaluate_qa(orig_rgba, work, svg_info=svg_info, dpi=dpi)
+    if details.get("bg_remove") and not details["bg_remove"].get("onnx_model_loaded"):
+        qa_report["warnings"].append(
+            "Model AI ONNX belum terpasang — memakai fallback lokal sederhana (hasil kurang maksimal). "
+            "Buka tab 'Model & Tools' lalu download IS-Net atau BiRefNet Lite."
+        )
+    if resized_for_ram:
+        qa_report["warnings"].append(
+            f"Gambar asli ({ow}×{oh}px) diperkecil otomatis ke batas aman RAM ({safe_max_side}px) agar komputer tidak hang."
+        )
 
     # Prepare atomic output directory
     stem = input_path.stem
@@ -508,9 +546,13 @@ def run_pipeline(
             register_output("spot_png", f"{stem}_screen_{idx}_{hx.lstrip('#')}.png", save_png_bytes(plate_arr, dpi=dpi))
         steps_applied.append(f"Spot:{len(plates)}")
 
+    import gc
+
     duration_ms = int(round((time.perf_counter() - t0) * 1000))
     palette = extract_palette(work, n_colors=6)
+    psd_layers.clear()
     report(100, "Selesai!")
+    gc.collect()
 
     return {
         "run_id": run_id,

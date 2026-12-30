@@ -64,6 +64,10 @@ export const StudioPage: React.FC<Props> = ({
   const fileRef = useRef<HTMLInputElement>(null)
   const [inspectInfo, setInspectInfo] = useState<Record<string, any> | null>(null)
   const [busy, setBusy] = useState(false)
+  const [progressPct, setProgressPct] = useState(0)
+  const [progressMsg, setProgressMsg] = useState('')
+  const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const wsRef = useRef<WebSocket | null>(null)
   const [result, setResult] = useState<RunResult | null>(null)
   const [splitPct, setSplitPct] = useState(50)
   const [zoom, setZoom] = useState(1)
@@ -221,14 +225,59 @@ export const StudioPage: React.FC<Props> = ({
     }
   }
 
+  const closeJobSocket = () => {
+    if (wsRef.current) {
+      try {
+        wsRef.current.close()
+      } catch {
+        // ignore
+      }
+      wsRef.current = null
+    }
+  }
+
+  const handleCancelJob = async () => {
+    if (!activeJobId) return
+    try {
+      await api.cancelJob(activeJobId)
+      notify(t('Proses dibatalkan — RAM dilepas kembali.', 'Job cancelled — RAM released.'))
+    } catch {
+      // ignore
+    } finally {
+      closeJobSocket()
+      setActiveJobId(null)
+    }
+  }
+
   const handleApply = async () => {
     if (!activeFile) {
       notify(t('Upload atau pilih gambar dulu.', 'Upload or pick an image first.'), 'err')
       return
     }
+    const jid = `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     try {
       setBusy(true)
-      const res = await api.apply(activeFile.rel_path, recipe, activeFile.scope, '_umum')
+      setActiveJobId(jid)
+      setProgressPct(4)
+      setProgressMsg(t('Menyiapkan worker aman...', 'Starting isolated worker...'))
+      closeJobSocket()
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws/jobs/${jid}`)
+        ws.onmessage = (ev) => {
+          try {
+            const data = JSON.parse(ev.data)
+            if (typeof data.progress === 'number') setProgressPct(data.progress)
+            if (data.message) setProgressMsg(String(data.message))
+          } catch {
+            // ignore
+          }
+        }
+        wsRef.current = ws
+      } catch {
+        // WebSocket optional; REST response still completes normally.
+      }
+      const res = await api.apply(activeFile.rel_path, recipe, activeFile.scope, '_umum', jid)
       setResult(res)
       setSnapshots((prev) => [{ label: `v${prev.length + 1}`, res }, ...prev].slice(0, 4))
       setViewMode('compare')
@@ -238,7 +287,11 @@ export const StudioPage: React.FC<Props> = ({
     } catch (e: any) {
       notify(e.message || 'Gagal memproses', 'err')
     } finally {
+      closeJobSocket()
+      setActiveJobId(null)
       setBusy(false)
+      setProgressPct(0)
+      setProgressMsg('')
     }
   }
 
@@ -680,15 +733,38 @@ export const StudioPage: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Primary Apply button */}
-          <button
-            onClick={handleApply}
-            disabled={busy || !activeFile}
-            className="om-btn-primary w-full py-3 rounded-xl flex items-center justify-center gap-2 text-sm mt-2"
-          >
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {busy ? t('Memproses secara lokal...', 'Processing locally...') : t('TERAPKAN (APPLY)', 'APPLY PIPELINE')}
-          </button>
+          {/* Primary Apply button + live progress & Cancel */}
+          <div className="space-y-2 mt-2">
+            <div className="flex gap-2">
+              <button
+                onClick={handleApply}
+                disabled={busy || !activeFile}
+                className="om-btn-primary flex-1 py-3 rounded-xl flex items-center justify-center gap-2 text-sm"
+              >
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                {busy ? `${progressPct || 0}% • ${t('Memproses...', 'Processing...')}` : t('TERAPKAN (APPLY)', 'APPLY PIPELINE')}
+              </button>
+              {busy && activeJobId && (
+                <button
+                  onClick={handleCancelJob}
+                  className="px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                >
+                  {t('Batal', 'Cancel')}
+                </button>
+              )}
+            </div>
+            {busy && (
+              <div className="space-y-1">
+                <div className="w-full h-2 rounded-full bg-[var(--surface)] overflow-hidden border border-[var(--border)]">
+                  <div
+                    className="h-full bg-[var(--accent)] transition-all duration-200"
+                    style={{ width: `${Math.max(4, Math.min(100, progressPct || 4))}%` }}
+                  />
+                </div>
+                <div className="text-[11px] opacity-75 truncate">{progressMsg || t('Menjalankan worker aman...', 'Running safe worker...')}</div>
+              </div>
+            )}
+          </div>
 
           {/* Quick Save Preset */}
           <div className="flex gap-2 pt-2 border-t border-[var(--border)]">

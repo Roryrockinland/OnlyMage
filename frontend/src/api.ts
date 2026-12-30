@@ -19,6 +19,14 @@ export const api = {
   branding: () => req<BrandingInfo>('/api/branding'),
   stats: () => req<{ storage: Record<string, number>; history_count: number; interrupted_jobs: unknown[] }>('/api/stats'),
   doctor: () => req<Record<string, unknown>>('/api/doctor'),
+  autostartStatus: () =>
+    req<{ enabled: boolean; supported: boolean; platform: string; mechanism: string; target: string; open_browser_on_startup: boolean }>('/api/autostart'),
+  setAutostart: (enabled: boolean, open_browser = false, port = 8000) =>
+    req<{ enabled: boolean; supported: boolean; platform: string; mechanism: string; target: string; open_browser_on_startup: boolean }>('/api/autostart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, open_browser, port }),
+    }),
   upload: async (files: File[], folder = '_umum') => {
     const fd = new FormData()
     files.forEach((f) => fd.append('files', f))
@@ -34,11 +42,13 @@ export const api = {
     fd.append('scope', scope)
     return req<Record<string, unknown>>('/api/inspect', { method: 'POST', body: fd })
   },
-  apply: (rel_path: string, recipe: Recipe, scope = 'input', output_folder = '_umum') =>
+  unloadModels: () => req<{ unloaded: boolean; cancelled_workers: number }>('/api/models/unload', { method: 'POST' }),
+  cancelJob: (job_id: string) => req<{ cancelled: boolean; job_id: string }>(`/api/jobs/${encodeURIComponent(job_id)}/cancel`, { method: 'POST' }),
+  apply: (rel_path: string, recipe: Recipe, scope = 'input', output_folder = '_umum', job_id?: string) =>
     req<RunResult>('/api/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scope, rel_path, recipe, output_folder }),
+      body: JSON.stringify({ scope, rel_path, recipe, output_folder, job_id }),
     }),
   arena: (rel_path: string, models: string[], scope = 'input') =>
     req<{ cards: { label: string; thumb_after: string; preview_rel_path: string; qa_score: number; duration_ms: number; engine_used: string }[] }>('/api/arena', {

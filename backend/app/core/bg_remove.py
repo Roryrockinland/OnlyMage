@@ -1,55 +1,192 @@
 from __future__ import annotations
 
+from collections import OrderedDict
+import gc
+import hashlib
+import os
 from pathlib import Path
+import threading
+import time
 from typing import Any
 
 import cv2
 import numpy as np
 
 from app.config import CUSTOM_MODELS_DIR, MODELS_DIR
+from app.core.hardware import get_hardware_profile, get_safe_onnx_threads, get_system_memory_mb, is_valid_onnx_file
 from app.core.models_catalog import get_model_entry
+from app.core.win_guard import trim_working_set
 
-_SESSION_CACHE: dict[str, Any] = {}
+_SESSION_LOCK = threading.Lock()
+_SESSION_CACHE: OrderedDict[str, Any] = OrderedDict()
+_MASK_LOCK = threading.Lock()
+_MASK_CACHE: OrderedDict[str, tuple[np.ndarray, str, bool]] = OrderedDict()
+_LAST_USED_TS = 0.0
+_IDLE_TIMER: threading.Timer | None = None
 
 
-def _resolve_model_path(model_id: str) -> tuple[Path | None, int]:
+def _schedule_idle_unload() -> None:
+    global _IDLE_TIMER, _LAST_USED_TS
+    _LAST_USED_TS = time.monotonic()
+    idle_sec = int(get_hardware_profile().get("idle_unload_sec", 180))
+    if _IDLE_TIMER is not None:
+        try:
+            _IDLE_TIMER.cancel()
+        except Exception:
+            pass
+
+    def _check_and_unload() -> None:
+        if time.monotonic() - _LAST_USED_TS >= idle_sec - 1:
+            clear_all_caches()
+
+    t = threading.Timer(float(idle_sec), _check_and_unload)
+    t.daemon = True
+    _IDLE_TIMER = t
+    t.start()
+
+
+def clear_session_cache(model_path: Path | None = None) -> None:
+    """Release cached ONNX sessions to free RAM immediately."""
+    with _SESSION_LOCK:
+        if model_path is None:
+            _SESSION_CACHE.clear()
+        else:
+            _SESSION_CACHE.pop(str(model_path), None)
+    trim_working_set()
+
+
+def clear_all_caches() -> None:
+    """Release both ONNX sessions and cached cutout masks and trim Windows working set."""
+    with _SESSION_LOCK:
+        _SESSION_CACHE.clear()
+    with _MASK_LOCK:
+        _MASK_CACHE.clear()
+    trim_working_set()
+
+
+def _max_cached_sessions() -> int:
+    total_mb, _ = get_system_memory_mb()
+    return 2 if total_mb >= 16384 else 1
+
+
+def _has_gpu_provider() -> bool:
+    try:
+        import onnxruntime as ort
+
+        avail = ort.get_available_providers()
+        if "CUDAExecutionProvider" in avail or "CoreMLExecutionProvider" in avail:
+            return True
+        if os.environ.get("ONLYMAGE_USE_DIRECTML") == "1" and "DmlExecutionProvider" in avail:
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def _resolve_model_path(model_id: str) -> tuple[Path | None, int, str]:
     if model_id.startswith("custom/"):
         p = CUSTOM_MODELS_DIR / f"{model_id.removeprefix('custom/')}.onnx"
-        return (p if p.exists() else None), 1024
+        return (p if is_valid_onnx_file(p) else None), 1024, model_id
 
-    entry = get_model_entry(model_id)
-    if entry:
-        p = MODELS_DIR / entry["filename"]
-        if p.exists():
-            return p, int(entry["input_size"])
+    if model_id != "auto":
+        entry = get_model_entry(model_id)
+        if entry:
+            p = MODELS_DIR / entry["filename"]
+            if is_valid_onnx_file(p):
+                return p, int(entry["input_size"]), entry["id"]
 
-    # Auto fallback to any installed local model (prefer MIT BiRefNet-lite / BEN2 / isnet / u2netp).
-    for preferred in ("birefnet-general-lite", "ben2-base", "isnet-general-use", "birefnet-general", "silueta", "u2netp"):
+    # Hardware-aware auto fallback so low-RAM Windows laptops never freeze or swap-thrash.
+    total_mb, _ = get_system_memory_mb()
+    if _has_gpu_provider():
+        priority = ("birefnet-general-lite", "ben2-base", "isnet-general-use", "birefnet-general", "silueta", "u2netp")
+    elif total_mb >= 12288:
+        priority = ("isnet-general-use", "birefnet-general-lite", "silueta", "u2netp", "ben2-base", "birefnet-general")
+    else:
+        priority = ("silueta", "u2netp", "isnet-general-use", "birefnet-general-lite", "ben2-base", "birefnet-general")
+
+    for preferred in priority:
         e = get_model_entry(preferred)
         if e:
             p = MODELS_DIR / e["filename"]
-            if p.exists():
-                return p, int(e["input_size"])
-    return None, 320
+            if is_valid_onnx_file(p):
+                return p, int(e["input_size"]), e["id"]
+    return None, 320, "fallback"
 
 
 def _get_onnx_session(model_path: Path):
     key = str(model_path)
-    if key in _SESSION_CACHE:
-        return _SESSION_CACHE[key]
+    with _SESSION_LOCK:
+        if key in _SESSION_CACHE:
+            _SESSION_CACHE.move_to_end(key)
+            return _SESSION_CACHE[key]
+        # Free existing session BEFORE allocating a new large model to avoid double peak RAM!
+        max_keep = _max_cached_sessions()
+        while len(_SESSION_CACHE) >= max_keep:
+            _SESSION_CACHE.popitem(last=False)
+        gc.collect()
+
     import onnxruntime as ort
+
+    total_mb, _ = get_system_memory_mb()
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC if total_mb < 8500 else ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    opts.intra_op_num_threads = get_safe_onnx_threads()
+    opts.inter_op_num_threads = 1
+    opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    # CRITICAL Windows anti-freeze: disable thread busy-spinning so CPU doesn't starve OS / Task Manager!
+    try:
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    except Exception:
+        pass
+    # Disable greedy CPU memory arena on <16GB RAM so Windows never pagefile-thrashes.
+    if total_mb < 16384:
+        opts.enable_cpu_mem_arena = False
+        opts.enable_mem_pattern = False
 
     available = ort.get_available_providers()
     providers = []
-    for cand in ("CUDAExecutionProvider", "DmlExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider"):
+    # Do NOT auto-enable DirectML by default because Intel/AMD iGPUs can trigger Windows TDR hard freezes.
+    allowed_order = ["CUDAExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider"]
+    if os.environ.get("ONLYMAGE_USE_DIRECTML") == "1":
+        allowed_order.insert(1, "DmlExecutionProvider")
+    for cand in allowed_order:
         if cand in available:
             providers.append(cand)
-    sess = ort.InferenceSession(str(model_path), providers=providers or ["CPUExecutionProvider"])
-    _SESSION_CACHE[key] = sess
+
+    sess = ort.InferenceSession(str(model_path), sess_options=opts, providers=providers or ["CPUExecutionProvider"])
+
+    with _SESSION_LOCK:
+        _SESSION_CACHE[key] = sess
     return sess
 
 
-def _predict_mask_onnx(rgb: np.ndarray, model_path: Path, input_size: int) -> np.ndarray:
+def _preprocess_for_model(rgb: np.ndarray, target_w: int, target_h: int, model_key: str) -> np.ndarray:
+    """Apply the exact normalization expected by each cutout model family."""
+    resized = cv2.resize(rgb, (target_w, target_h), interpolation=cv2.INTER_AREA).astype(np.float32)
+    key = model_key.lower()
+
+    if "isnet" in key or "dis" in key:
+        # IS-Net (DIS) expects [-0.5, 0.5] scaling, NOT ImageNet mean/std!
+        norm = (resized / 255.0) - 0.5
+    elif "u2net" in key or "silueta" in key:
+        # U²-Net / Silueta normalize by max pixel value before ImageNet mean/std.
+        mx = float(resized.max())
+        scaled = resized / mx if mx > 1e-6 else resized / 255.0
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        norm = (scaled - mean) / std
+    else:
+        # BiRefNet / BEN2 / RMBG-2.0 expect standard ImageNet normalization.
+        scaled = resized / 255.0
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        norm = (scaled - mean) / std
+
+    return np.transpose(norm, (2, 0, 1))[None, :, :, :].astype(np.float32)
+
+
+def _predict_mask_onnx(rgb: np.ndarray, model_path: Path, input_size: int, model_key: str = "") -> np.ndarray:
     h, w = rgb.shape[:2]
     sess = _get_onnx_session(model_path)
     inp = sess.get_inputs()[0]
@@ -61,41 +198,45 @@ def _predict_mask_onnx(rgb: np.ndarray, model_path: Path, input_size: int) -> np
     else:
         target_h = target_w = input_size
 
-    resized = cv2.resize(rgb, (target_w, target_h), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-    norm = (resized - mean) / std
-    tensor = np.transpose(norm, (2, 0, 1))[None, :, :, :].astype(np.float32)
-
+    tensor = _preprocess_for_model(rgb, target_w, target_h, model_key or model_path.stem)
     outputs = sess.run(None, {inp.name: tensor})
-    pred = np.array(outputs[0], dtype=np.float32)
+
+    # Some multi-output exports (e.g., BiRefNet / BEN2) put alpha matte in last or first tensor.
+    pred = np.asarray(outputs[0], dtype=np.float32)
+    if len(outputs) > 1 and pred.ndim == 4 and pred.shape[1] == 3:
+        # Foreground RGB came first; pick the single-channel mask output.
+        for o in outputs[1:]:
+            arr = np.asarray(o, dtype=np.float32)
+            if arr.squeeze().ndim == 2:
+                pred = arr
+                break
+
     pred = np.squeeze(pred)
     if pred.ndim == 3:
         pred = pred[0]
 
-    # Apply sigmoid if logits range outside [0, 1].
+    # Apply sigmoid only if model outputs raw logits outside [0, 1].
     pmin, pmax = float(pred.min()), float(pred.max())
     if pmin < -0.05 or pmax > 1.05:
         pred = 1.0 / (1.0 + np.exp(-np.clip(pred, -20.0, 20.0)))
-
-    # Normalize safely.
-    pmin, pmax = float(pred.min()), float(pred.max())
-    if pmax - pmin > 1e-6:
-        pred = (pred - pmin) / (pmax - pmin)
     else:
-        pred = np.ones_like(pred)
+        pred = np.clip(pred, 0.0, 1.0)
+        # Only normalize U²-Net-like probability maps whose dynamic range is compressed.
+        if ("u2net" in (model_key or model_path.stem).lower() or "silueta" in (model_key or model_path.stem).lower()) and (pmax - pmin > 0.15):
+            pred = (pred - pmin) / (pmax - pmin)
 
-    mask = cv2.resize(pred, (w, h), interpolation=cv2.INTER_CUBIC)
+    interp = cv2.INTER_AREA if (target_h > h or target_w > w) else cv2.INTER_LINEAR
+    mask = cv2.resize(pred, (w, h), interpolation=interp)
     return np.clip(mask * 255.0, 0, 255).astype(np.uint8)
 
 
 def _fallback_smart_cutout(rgb: np.ndarray) -> np.ndarray:
     """
     Zero-download local fallback when no ONNX model is downloaded yet:
-    Uses border-color flood segmentation + GrabCut refinement so first-run testing never crashes.
+    Uses LAB+RGB border-connected flood fill for white/uniform studio backdrops,
+    or downsampled GrabCut (with border pixels explicitly marked as background!) so it never hangs.
     """
     h, w = rgb.shape[:2]
-    # Sample border pixels to check if background is fairly uniform.
     band = max(4, min(18, min(h, w) // 16))
     border = np.concatenate(
         [
@@ -108,63 +249,242 @@ def _fallback_smart_cutout(rgb: np.ndarray) -> np.ndarray:
     ).astype(np.float32)
     med = np.median(border, axis=0)
     spread = float(np.median(np.linalg.norm(border - med[None, :], axis=1)))
+    med_lum = float(np.mean(med))
+    med_sat = float(np.max(med) - np.min(med))
+    is_bright_neutral_bg = med_lum >= 210.0 and med_sat <= 30.0
 
-    if spread < 26.0:
-        # Uniform-ish background → precise flood fill from border.
-        rf = rgb.astype(np.float32)
-        dist = np.linalg.norm(rf - med[None, None, :], axis=2)
-        tol = max(22.0, min(58.0, spread * 2.2 + 20.0))
-        cand = (dist <= tol).astype(np.uint8)
+    # Downsample for fast segmentation on high-res photos, then upscale mask cleanly.
+    max_fb_side = 800
+    sc = min(1.0, max_fb_side / max(h, w))
+    if sc < 1.0:
+        sw, sh = max(32, int(round(w * sc))), max(32, int(round(h * sc)))
+        work = cv2.resize(rgb, (sw, sh), interpolation=cv2.INTER_AREA)
+    else:
+        work = rgb
+        sw, sh = w, h
+
+    if spread < 32.0 or (is_bright_neutral_bg and spread < 48.0):
+        # Use perceptual CIE LAB distance so JPEG compression & soft white shadows are removed cleanly!
+        lab = cv2.cvtColor(work, cv2.COLOR_RGB2LAB).astype(np.float32)
+        med_lab = np.median(
+            np.concatenate([lab[0, :, :], lab[-1, :, :], lab[:, 0, :], lab[:, -1, :]], axis=0),
+            axis=0,
+        )
+        dist_lab = np.linalg.norm(lab - med_lab[None, None, :], axis=2)
+        dist_rgb = np.linalg.norm(work.astype(np.float32) - med[None, None, :], axis=2)
+
+        if is_bright_neutral_bg:
+            # Pure/off-white backdrop: also treat slightly darker soft gray shadows near borders as background.
+            tol_lab = max(14.0, min(32.0, spread * 0.8 + 14.0))
+            tol_rgb = max(24.0, min(68.0, spread * 1.8 + 26.0))
+            lum = work.mean(axis=2)
+            sat = work.max(axis=2) - work.min(axis=2)
+            cand = ((dist_lab <= tol_lab) | (dist_rgb <= tol_rgb) | ((lum >= 225) & (sat <= 22))).astype(np.uint8)
+        else:
+            tol_lab = max(12.0, min(28.0, spread * 0.9 + 11.0))
+            tol_rgb = max(20.0, min(58.0, spread * 1.9 + 18.0))
+            cand = ((dist_lab <= tol_lab) | (dist_rgb <= tol_rgb)).astype(np.uint8)
+
         _, labels = cv2.connectedComponents(cand, connectivity=8)
-        border_lbls = set(np.unique(labels[0, :])) | set(np.unique(labels[-1, :])) | set(np.unique(labels[:, 0])) | set(np.unique(labels[:, -1]))
+        border_lbls = (
+            set(np.unique(labels[0, :]))
+            | set(np.unique(labels[-1, :]))
+            | set(np.unique(labels[:, 0]))
+            | set(np.unique(labels[:, -1]))
+        )
         border_lbls.discard(0)
-        bg_mask = np.isin(labels, list(border_lbls))
-        alpha = np.where(bg_mask, 0, 255).astype(np.uint8)
-        # Soft anti-aliased edge smoothing.
-        alpha = cv2.GaussianBlur(alpha, (3, 3), 0)
-        return alpha
+        bg_lut = np.zeros(int(labels.max()) + 1, dtype=bool)
+        for bl in border_lbls:
+            bg_lut[bl] = True
+        bg_mask = bg_lut[labels]
+        alpha_s = np.where(bg_mask, 0, 255).astype(np.uint8)
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        alpha_s = cv2.morphologyEx(alpha_s, cv2.MORPH_OPEN, k)
+        alpha_s = cv2.GaussianBlur(alpha_s, (3, 3), 0)
+        return cv2.resize(alpha_s, (w, h), interpolation=cv2.INTER_LINEAR) if sc < 1.0 else alpha_s
 
-    # Busy background → GrabCut centered rectangle fallback.
+    # Busy background -> DOWNSAMPLED GrabCut with explicit border-as-background hint!
     try:
-        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-        gc_mask = np.zeros((h, w), np.uint8)
+        max_gc_side = 480
+        gsc = min(1.0, max_gc_side / max(h, w))
+        gw, gh = max(32, int(round(w * gsc))), max(32, int(round(h * gsc)))
+        small = cv2.resize(rgb, (gw, gh), interpolation=cv2.INTER_AREA) if gsc < 1.0 else rgb
+        bgr = cv2.cvtColor(small, cv2.COLOR_RGB2BGR)
+        gc_mask = np.full((gh, gw), cv2.GC_PR_FGD, np.uint8)
+        # Mark outer frame as definite background so GrabCut removes outer walls/white borders.
+        b_px = max(2, min(12, min(gw, gh) // 16))
+        gc_mask[:b_px, :] = cv2.GC_BGD
+        gc_mask[-b_px:, :] = cv2.GC_BGD
+        gc_mask[:, :b_px] = cv2.GC_BGD
+        gc_mask[:, -b_px:] = cv2.GC_BGD
+        # Soft probable-background ring inside the outer border.
+        pb = max(b_px + 2, min(28, min(gw, gh) // 8))
+        gc_mask[b_px:pb, b_px : gw - b_px] = cv2.GC_PR_BGD
+        gc_mask[gh - pb : gh - b_px, b_px : gw - b_px] = cv2.GC_PR_BGD
+        gc_mask[b_px : gh - b_px, b_px:pb] = cv2.GC_PR_BGD
+        gc_mask[b_px : gh - b_px, gw - pb : gw - b_px] = cv2.GC_PR_BGD
+        # Leave center as probable foreground (NOT definite GC_FGD, so white gaps can still be removed!).
         bgd_model = np.zeros((1, 65), np.float64)
         fgd_model = np.zeros((1, 65), np.float64)
-        margin_x = max(2, int(w * 0.06))
-        margin_y = max(2, int(h * 0.06))
-        rect = (margin_x, margin_y, max(4, w - 2 * margin_x), max(4, h - 2 * margin_y))
-        cv2.grabCut(bgr, gc_mask, rect, bgd_model, fgd_model, 4, cv2.GC_INIT_WITH_RECT)
-        fg = np.where((gc_mask == 2) | (gc_mask == 0), 0, 255).astype(np.uint8)
+        cv2.grabCut(bgr, gc_mask, None, bgd_model, fgd_model, 3, cv2.GC_INIT_WITH_MASK)
+        fg_small = np.where((gc_mask == cv2.GC_BGD) | (gc_mask == cv2.GC_PR_BGD), 0, 255).astype(np.uint8)
+        fg = cv2.resize(fg_small, (w, h), interpolation=cv2.INTER_LINEAR) if gsc < 1.0 else fg_small
         return cv2.GaussianBlur(fg, (3, 3), 0)
     except Exception:
         return np.full((h, w), 255, dtype=np.uint8)
 
 
-def defringe_edges(rgba: np.ndarray, strength: float = 0.7) -> np.ndarray:
+def defringe_edges(rgba: np.ndarray, strength: float = 0.75) -> np.ndarray:
     """Color decontamination to reduce bright/gray/green halo along semi-transparent edges."""
     out = rgba.copy()
     rgb = out[:, :, :3].astype(np.float32)
     alpha = out[:, :, 3]
 
-    edge = (alpha > 8) & (alpha < 240)
+    edge = (alpha > 4) & (alpha < 245)
     if not np.any(edge):
         return out
 
-    # Inpaint/diffuse solid interior colors outward onto edge pixels.
-    fg_solid = (alpha >= 235).astype(np.uint8)
+    fg_solid = (alpha >= 230).astype(np.uint8)
     if not np.any(fg_solid):
         return out
 
-    blurred_rgb = cv2.GaussianBlur(rgb * fg_solid[:, :, None], (7, 7), 0)
-    blurred_w = cv2.GaussianBlur(fg_solid.astype(np.float32), (7, 7), 0)
-    valid = blurred_w > 0.05
+    # Two-pass foreground color bleed: narrow crisp pass + slightly wider reach for thicker halos.
+    fg_w = fg_solid.astype(np.float32)
+    num = rgb * fg_w[:, :, None]
     est_fg = rgb.copy()
-    est_fg[valid] = blurred_rgb[valid] / blurred_w[valid, None]
+    for ksize in (5, 11):
+        blur_rgb = cv2.GaussianBlur(num, (ksize, ksize), 0)
+        blur_w = cv2.GaussianBlur(fg_w, (ksize, ksize), 0)
+        valid = (blur_w > 0.03) & edge
+        if np.any(valid):
+            est_fg[valid] = blur_rgb[valid] / blur_w[valid, None]
+            # Seed outer pixels so the wider pass diffuses real foreground color instead of dark background.
+            num[valid] = est_fg[valid]
+            fg_w[valid] = 1.0
 
+    # Stronger decontamination on more transparent outer edge pixels.
+    edge_weight = np.clip((245.0 - alpha[edge].astype(np.float32)) / 245.0, 0.25, 1.0) * float(strength)
     out_rgb = rgb.copy()
-    out_rgb[edge] = rgb[edge] * (1.0 - strength) + est_fg[edge] * strength
+    out_rgb[edge] = rgb[edge] * (1.0 - edge_weight[:, None]) + est_fg[edge] * edge_weight[:, None]
     out[:, :, :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
     return out
+
+
+def _fast_guided_filter(guide_rgb: np.ndarray, alpha_f: np.ndarray, radius: int = 4, eps: float = 1e-3) -> np.ndarray:
+    """O(N) edge-preserving guided filter using OpenCV boxFilter (zero Numba/RAM spike)."""
+    I = cv2.cvtColor(guide_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    p = alpha_f.astype(np.float32)
+    k = (radius * 2 + 1, radius * 2 + 1)
+    mean_I = cv2.boxFilter(I, cv2.CV_32F, k)
+    mean_p = cv2.boxFilter(p, cv2.CV_32F, k)
+    mean_Ip = cv2.boxFilter(I * p, cv2.CV_32F, k)
+    cov_Ip = mean_Ip - mean_I * mean_p
+    mean_II = cv2.boxFilter(I * I, cv2.CV_32F, k)
+    var_I = mean_II - mean_I * mean_I
+    a = cov_Ip / (var_I + eps)
+    b = mean_p - a * mean_I
+    mean_a = cv2.boxFilter(a, cv2.CV_32F, k)
+    mean_b = cv2.boxFilter(b, cv2.CV_32F, k)
+    return np.clip(mean_a * I + mean_b, 0.0, 1.0)
+
+
+def _refine_alpha_edges(
+    rgb: np.ndarray,
+    alpha: np.ndarray,
+    alpha_floor: int = 12,
+    alpha_ceil: int = 242,
+    edge_choke_px: float = 0.0,
+) -> np.ndarray:
+    """Fast guided edge refinement + alpha floor/ceil haze removal + optional white-halo choke."""
+    h, w = alpha.shape[:2]
+    a_f = alpha.astype(np.float32) / 255.0
+
+    # PyMatting remains strictly opt-in only via ONLYMAGE_ENABLE_PYMATTING=1 on >= 12GB RAM.
+    total_mb, _ = get_system_memory_mb()
+    if os.environ.get("ONLYMAGE_ENABLE_PYMATTING") == "1" and total_mb >= 12288 and max(h, w) <= 1024:
+        try:
+            from pymatting import estimate_alpha_cf  # type: ignore[import-not-found]
+
+            fg = (alpha > 235).astype(np.uint8)
+            bg = (alpha < 15).astype(np.uint8)
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            fg_e = cv2.erode(fg, k, iterations=1)
+            bg_e = cv2.erode(bg, k, iterations=1)
+            unknown_ratio = float(np.mean((fg_e == 0) & (bg_e == 0)))
+            if 0.002 < unknown_ratio < 0.25:
+                trimap = np.full((h, w), 0.5, dtype=np.float64)
+                trimap[bg_e == 1] = 0.0
+                trimap[fg_e == 1] = 1.0
+                refined = estimate_alpha_cf(rgb.astype(np.float64) / 255.0, trimap)
+                a_f = np.clip(refined.astype(np.float32), 0.0, 1.0)
+        except Exception:
+            pass
+    else:
+        edge = (alpha > 6) & (alpha < 248)
+        if np.any(edge):
+            guided = _fast_guided_filter(rgb, a_f, radius=4, eps=1.5e-3)
+            # Only blend guided filter along transition band so solid interiors stay 100% sharp.
+            soft_band = cv2.dilate(edge.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1) == 1
+            a_f = np.where(soft_band, guided, a_f)
+
+    # Alpha curve floor/ceiling clamp: removes faint white/gray fog while solidifying core subject.
+    fl = float(max(0, min(100, alpha_floor))) / 255.0
+    ce = float(max(150, min(255, alpha_ceil))) / 255.0
+    if ce > fl + 0.05:
+        a_f = np.clip((a_f - fl) / (ce - fl), 0.0, 1.0)
+
+    out_u8 = np.clip(a_f * 255.0, 0, 255).astype(np.uint8)
+
+    # Optional subtle edge choke (0.5 - 2.0 px) to eliminate stubborn 1px white halos.
+    if edge_choke_px and float(edge_choke_px) > 0.05:
+        ch = min(2.5, max(0.0, float(edge_choke_px)))
+        r = max(1, int(round(ch)))
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r * 2 + 1, r * 2 + 1))
+        eroded = cv2.erode(out_u8, k, iterations=1)
+        frac = min(1.0, ch / float(r))
+        out_u8 = np.clip(out_u8.astype(np.float32) * (1.0 - frac) + eroded.astype(np.float32) * frac, 0, 255).astype(np.uint8)
+        out_u8 = np.where(out_u8 < 10, 0, out_u8).astype(np.uint8)
+
+    return out_u8
+
+
+def _disk_mask_cache_dir() -> Path:
+    from app.config import TEMP_DIR
+
+    d = TEMP_DIR / "mask_cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _load_cached_mask(cache_key: str, expected_shape: tuple[int, int]) -> np.ndarray | None:
+    try:
+        p = _disk_mask_cache_dir() / f"{cache_key}.png"
+        if p.is_file():
+            m = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+            if m is not None and m.shape[:2] == expected_shape:
+                os.utime(p, None)
+                return m
+    except Exception:
+        pass
+    return None
+
+
+def _save_cached_mask(cache_key: str, mask: np.ndarray, max_keep: int = 3) -> None:
+    try:
+        d = _disk_mask_cache_dir()
+        dest = d / f"{cache_key}.png"
+        tmp = dest.with_suffix(".png.tmp")
+        ok, buf = cv2.imencode(".png", mask)
+        if not ok:
+            return
+        tmp.write_bytes(buf.tobytes())
+        os.replace(tmp, dest)
+        # Prune oldest entries so cache stays tiny on disk.
+        items = sorted(d.glob("*.png"), key=lambda x: x.stat().st_mtime, reverse=True)
+        for old in items[max_keep:]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 def remove_chroma_key(
@@ -179,8 +499,6 @@ def remove_chroma_key(
     alpha = out[:, :, 3].astype(np.float32)
 
     if not colors:
-        # Auto-detect dominant border color.
-        h, w = rgb.shape[:2]
         border = np.concatenate([rgb[0, :, :], rgb[-1, :, :], rgb[:, 0, :], rgb[:, -1, :]], axis=0)
         med = np.median(border, axis=0)
         target_colors = [med]
@@ -207,12 +525,10 @@ def remove_chroma_key(
     if spill_suppress and target_colors:
         dom = target_colors[0]
         if dom[1] > dom[0] + 25 and dom[1] > dom[2] + 25:
-            # Green spill suppression
             avg_rb = (rgb[:, :, 0] + rgb[:, :, 2]) * 0.5
             spill = np.maximum(0.0, rgb[:, :, 1] - avg_rb)
             rgb[:, :, 1] = rgb[:, :, 1] - spill * 0.75
         elif dom[2] > dom[0] + 25 and dom[2] > dom[1] + 25:
-            # Blue spill suppression
             avg_rg = (rgb[:, :, 0] + rgb[:, :, 1]) * 0.5
             spill = np.maximum(0.0, rgb[:, :, 2] - avg_rg)
             rgb[:, :, 2] = rgb[:, :, 2] - spill * 0.75
@@ -227,39 +543,63 @@ def remove_background(
     model_id: str = "auto",
     defringe: bool = True,
     alpha_matting: bool = True,
+    alpha_floor: int = 12,
+    alpha_ceil: int = 242,
+    edge_choke_px: float = 0.0,
+    unwhite: bool = True,
+    cache_key: str | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     rgb = rgba[:, :, :3]
-    req_model = "birefnet-general-lite" if model_id == "auto" else model_id
-    model_path, input_size = _resolve_model_path(req_model)
+    h, w = rgb.shape[:2]
+    model_path, input_size, resolved_key = _resolve_model_path(model_id or "auto")
 
     used_engine = "fallback_local_grabcut"
-    if model_path is not None:
-        try:
-            alpha = _predict_mask_onnx(rgb, model_path, input_size)
-            used_engine = model_path.stem
-        except Exception as exc:
+    cache_hit = False
+    full_key = None
+    if cache_key:
+        sig = f"{cache_key}|{resolved_key}|{w}x{h}|{model_path.stat().st_mtime if model_path else 0}"
+        full_key = hashlib.sha1(sig.encode("utf-8")).hexdigest()[:16]
+        cached = _load_cached_mask(full_key, (h, w))
+        if cached is not None:
+            alpha = cached
+            used_engine = model_path.stem if model_path is not None else "fallback_local_grabcut"
+            cache_hit = True
+
+    if not cache_hit:
+        if model_path is not None:
+            try:
+                alpha = _predict_mask_onnx(rgb, model_path, input_size, model_key=resolved_key)
+                used_engine = model_path.stem
+                _schedule_idle_unload()
+            except Exception as exc:
+                alpha = _fallback_smart_cutout(rgb)
+                used_engine = f"fallback_local ({type(exc).__name__})"
+        else:
             alpha = _fallback_smart_cutout(rgb)
-            used_engine = f"fallback_local ({type(exc).__name__})"
-    else:
-        alpha = _fallback_smart_cutout(rgb)
+        if full_key:
+            _save_cached_mask(full_key, alpha)
 
     out = rgba.copy()
     out[:, :, 3] = np.minimum(out[:, :, 3], alpha)
 
     if alpha_matting:
-        # Lightweight guided edge refinement (works everywhere without heavy RAM spikes).
-        a_f = out[:, :, 3].astype(np.float32) / 255.0
-        a_smooth = cv2.bilateralFilter(a_f, 5, 0.08, 5)
-        edge = (out[:, :, 3] > 10) & (out[:, :, 3] < 245)
-        blended = np.where(edge, a_smooth, a_f)
-        out[:, :, 3] = np.clip(blended * 255.0, 0, 255).astype(np.uint8)
+        out[:, :, 3] = _refine_alpha_edges(
+            rgb,
+            out[:, :, 3],
+            alpha_floor=alpha_floor,
+            alpha_ceil=alpha_ceil,
+            edge_choke_px=edge_choke_px,
+        )
 
-    if defringe:
-        out = defringe_edges(out, strength=0.7)
+    if defringe or unwhite:
+        out = defringe_edges(out, strength=0.85 if unwhite else 0.7)
 
     return out, {
         "engine_used": used_engine,
         "onnx_model_loaded": model_path is not None and "fallback" not in used_engine,
+        "cache_hit": cache_hit,
         "defringe": defringe,
+        "alpha_floor": alpha_floor,
+        "edge_choke_px": edge_choke_px,
         "transparent_ratio": round(float(np.mean(out[:, :, 3] < 20)), 4),
     }

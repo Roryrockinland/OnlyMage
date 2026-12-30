@@ -80,39 +80,63 @@ Standard AI cutout models often fail on "fake PNG" images where gray/white check
 
 ---
 
-## Automated Installation (Git & `requirements.txt`)
+## Easy Installation & Windows Anti-Hang Mode
 
-### 1-Click Clone + Install (Windows)
+### 1. Windows Installer `.exe` / Portable ZIP (Double-Click — No Python/Git/Node.js)
+- Download **`OnlyMage-Setup-1.1.0-win64.exe`** or **`OnlyMage-Portable-win64.zip`** from **GitHub Releases** *(auto-built via GitHub Actions `release-windows.yml`)*.
+- No Administrator rights required (`PrivilegesRequired=lowest`).
+- When **Auto-Startup** is enabled on Windows login, the **System Tray + lightweight local server + browser** launch immediately in **low-RAM idle mode** (no black CMD window, zero model preload, lazy imports).
+
+**System Tray Right-Click Menu:**
+- **Buka OnlyMage (Browser)** *(also left-click tray icon)*
+- **Server ON / OFF** — stop the local server anytime to release port & RAM completely
+- **Auto-Startup ON / OFF** — synced with `HKCU\Run` & **Doctor & Privacy**
+- **Kosongkan RAM Model** — unload ONNX sessions & idle workers instantly
+- **Buka Folder Hasil** / **Buka File Log**
+- **Quit** — cleanly stop workers & server and exit tray
+
+### 2. Install from Source — Windows
 ```bat
-scripts\clone_and_install.bat
-```
-Or via terminal:
-```bat
-git clone https://github.com/roryrockinland/OnlyMage.git
+git clone https://github.com/Roryrockinland/OnlyMage.git
 cd OnlyMage
 scripts\install.bat
-scripts\start.bat
+scripts\start_tray.bat
 ```
+- `scripts\install.bat` auto-uses `uv` or falls back to `python -m venv` + `pip --prefer-binary`, builds `frontend\dist` if Node.js is present, and downloads the lightweight `lite` profile (`u2netp` ~4.6 MB).
+- **For much cleaner hair/product/white-background cutouts:**
+  ```bat
+  scripts\install.bat --standard
+  ```
+  *(or download **`IS-Net General Use`** / **`BiRefNet General Lite`** in **Models & Tools**).*
+- **Manual auto-startup toggle:** `scripts\enable_autostart.bat` / `scripts\disable_autostart.bat`.
+- **Classic console launcher:** `scripts\start.bat` (optional port: `scripts\start.bat 8001`).
 
-### macOS / Linux
+### 3. macOS / Linux
 ```bash
-git clone https://github.com/roryrockinland/OnlyMage.git
+git clone https://github.com/Roryrockinland/OnlyMage.git
 cd OnlyMage
-chmod +x scripts/install.sh scripts/start.sh scripts/clone_and_install.sh
+chmod +x scripts/install.sh scripts/start.sh scripts/clone_and_install.sh scripts/enable_autostart.sh scripts/disable_autostart.sh
 ./scripts/install.sh
 ./scripts/start.sh
 ```
+*(Use `./scripts/install.sh --standard` for sharper models, and `./scripts/enable_autostart.sh` for auto-startup.)*
 
-### Manual (`pip`) & Docker
+### 4. Manual (`pip`) & Docker
 ```bash
 pip install -r requirements.txt
-cd backend && python -m app.cli doctor && python -m app.cli serve --host 127.0.0.1 --port 8000 --open-browser
+cd backend && python -m app.cli doctor && python -m app.cli tray --open-browser
 ```
 ```bash
 docker compose up --build
 ```
 
-Open **`http://127.0.0.1:8000`** — all core packages (including **`pymatting`** & **`onnxruntime`**) install automatically and verify green in **Doctor & Privacy**.
+### Anti-Hang Protections & Fast Clean Pipeline
+- **Isolated Worker Subprocess + Windows Job Object:** every image job runs in a separate process with a hard RAM cap & watchdog timeout (`150s`), ensuring Explorer, mouse, and Task Manager **never hang**. Once done, the worker exits and returns 100% of memory to Windows.
+- **CPU Anti-Freeze:** `BELOW_NORMAL_PRIORITY_CLASS`, `allow_spinning=0`, automatic `OMP/OPENBLAS/MKL` caps, and opt-in DirectML (`ONLYMAGE_USE_DIRECTML=1`) to avoid iGPU TDR hard freezes.
+- **Auto-Profile `Eco / Balanced / Pro`:** dynamically scales thread count & safe image size; `pymatting` is opt-in (`pip install ".[matting]"` / `ONLYMAGE_ENABLE_PYMATTING=1`).
+- **Fast & Clean Cutout:** O(N) *Fast Guided Filter*, **Alpha Floor**, **Un-White / Defringe**, **Edge Choke**, **Disk Mask Cache LRU** (instant follow-up edits without re-running AI), **Idle Auto-Unload**, and **Live WebSocket Progress + Cancel**.
+
+Open **`http://127.0.0.1:8000`** — RAM, auto-profile, auto-startup, and models are verified in **Doctor & Privacy**.
 
 ---
 

@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+
+# Set conservative math/OpenMP thread caps BEFORE numpy/cv2/onnxruntime initialize thread pools.
+for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ.setdefault(_var, "2")
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,14 +17,21 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import JOB_PROGRESS, router as api_router
 from app.config import FRONTEND_DIST_DIR, ensure_dirs, get_branding
+from app.core.hardware import set_low_process_priority
+from app.core.win_guard import trim_working_set
+from app.core.worker import cancel_all_jobs
 from app.storage.db import init_db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    set_low_process_priority()
     ensure_dirs()
     init_db()
+    trim_working_set()
     yield
+    cancel_all_jobs()
+    trim_working_set()
 
 
 branding = get_branding()

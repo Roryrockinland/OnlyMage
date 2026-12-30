@@ -136,11 +136,8 @@ def vectorize_image(
     if line_art_mode:
         alpha = work[:, :, 3:4].astype(np.float32) / 255.0
         comp = (work[:, :, :3].astype(np.float32) * alpha + 255.0 * (1.0 - alpha)).astype(np.uint8)
-        gray = cv2.cvtColor(comp, cv2.COLOR_RGB2GRAY)
-        edges = cv2.Canny(gray, 70, 170)
-        line_rgba = np.zeros_like(work)
-        line_rgba[:, :, :3] = 0
-        line_rgba[:, :, 3] = edges
+        gray = cv2.GaussianBlur(cv2.cvtColor(comp, cv2.COLOR_RGB2GRAY), (3, 3), 0)
+        edges = cv2.Canny(gray, 65, 165)
         svg, eng = _vectorize_potrace_or_contour(
             np.dstack([255 - edges, 255 - edges, 255 - edges, np.full((h, w), 255, np.uint8)]),
             threshold=200,
@@ -189,6 +186,9 @@ def vectorize_image(
         length_threshold = 3.5
         splice_threshold = 40
         mode = "spline"
+
+    # Zero out RGB on completely transparent pixels so vtracer ignores stale halo colors.
+    work[work[:, :, 3] <= 8, :3] = 255
 
     import vtracer
 

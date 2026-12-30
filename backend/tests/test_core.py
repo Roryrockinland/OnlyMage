@@ -171,3 +171,118 @@ def test_doc_scan_layout_target_kb_halftone_censor():
 
     censored = apply_censor_boxes(arr, [{"x": 0.1, "y": 0.1, "w": 0.4, "h": 0.2}], mode="black")
     assert np.all(censored[60:80, 60:80, :3] == 0)
+
+
+def test_white_backdrop_not_shredded_by_checkerboard_and_removed_cleanly():
+    from app.core.bg_remove import _fallback_smart_cutout, _preprocess_for_model
+    from app.core.hardware import get_safe_max_side, get_safe_onnx_threads, get_system_memory_mb, is_valid_onnx_file
+
+    # Studio photo: bright slightly uneven white/gray backdrop with a centered red+white subject.
+    h, w = 240, 240
+    yy, xx = np.ogrid[:h, :w]
+    bg = np.clip(246 - ((xx / w) * 18) - ((yy / h) * 10), 210, 255).astype(np.uint8)
+    rgb = np.stack([bg, bg, bg], axis=2)
+    # Red outer square + white inner highlight (must stay opaque!)
+    rgb[70:170, 70:170] = [210, 40, 40]
+    rgb[105:135, 105:135] = [252, 252, 252]
+    rgba = np.dstack([rgb, np.full((h, w), 255, dtype=np.uint8)])
+
+    # Auto anti_checkerboard (force=False) must NOT touch a non-checkerboard photo.
+    unchanged, ck_info = remove_checkerboard(rgba, force=False)
+    assert ck_info["applied"] is False
+    assert np.all(unchanged[:, :, 3] == 255)
+
+    # Smart fallback cutout must remove the uneven white backdrop completely while keeping the white highlight inside the subject.
+    alpha = _fallback_smart_cutout(rgb)
+    assert alpha[5, 5] == 0
+    assert alpha[h - 5, w - 5] == 0
+    assert alpha[120, 120] > 200
+    assert alpha[80, 120] > 200
+
+    # Verify per-model normalization matches each ONNX family.
+    isnet_t = _preprocess_for_model(rgb, 32, 32, "isnet-general-use")
+    assert isnet_t.shape == (1, 3, 32, 32)
+    assert -0.51 <= float(isnet_t.min()) and float(isnet_t.max()) <= 0.51
+
+    u2_t = _preprocess_for_model(rgb, 32, 32, "u2netp")
+    assert u2_t.shape == (1, 3, 32, 32)
+
+    # Hardware helpers return safe positive bounds.
+    total_mb, avail_mb = get_system_memory_mb()
+    assert total_mb > 0 and avail_mb >= 0
+    assert get_safe_onnx_threads() >= 1
+    assert 512 <= get_safe_max_side(for_upscale=False) <= 4096
+
+
+def test_is_valid_onnx_file_rejects_broken_downloads(tmp_path: Path):
+    from app.core.hardware import is_valid_onnx_file
+
+    html = tmp_path / "bad.onnx"
+    html.write_text("<html>404 Not Found</html>" * 5000, encoding="utf-8")
+    assert is_valid_onnx_file(html) is False
+
+    tiny = tmp_path / "tiny.onnx"
+    tiny.write_bytes(b"\x08\x07\x12\x02ok")
+    assert is_valid_onnx_file(tiny) is False
+
+
+def test_autostart_enable_status_disable(tmp_path: Path, monkeypatch):
+    from app.core.autostart import disable_autostart, enable_autostart, find_free_port, get_autostart_status
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    st0 = get_autostart_status()
+    assert st0["supported"] is True
+    assert st0["enabled"] is False
+
+    st1 = enable_autostart(open_browser=True, port=8123)
+    assert st1["enabled"] is True
+    assert st1["open_browser_on_startup"] is True
+
+    st2 = disable_autostart()
+    assert st2["enabled"] is False
+
+    free_p = find_free_port("127.0.0.1", 18100, max_tries=20)
+    assert 18100 <= free_p < 18120
+
+
+def test_isolated_worker_mask_cache_and_controls(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from app.core.bg_remove import clear_all_caches, remove_background
+    from app.core.hardware import get_hardware_profile
+    from app.core.worker import run_pipeline_isolated
+    from app.main import app
+
+    prof = get_hardware_profile()
+    assert prof["tier"] in ("Eco", "Balanced", "Pro")
+    assert prof["ram_budget_mb"] >= 768
+
+    # Create simple studio white image with red box
+    arr = np.full((160, 160, 4), 255, dtype=np.uint8)
+    arr[40:120, 40:120] = [200, 30, 30, 255]
+    inp = tmp_path / "worker_test.png"
+    Image.fromarray(arr, mode="RGBA").save(inp)
+
+    # Disk-backed mask cache + Fast Guided Filter + Edge Choke
+    clear_all_caches()
+    _, info1 = remove_background(arr, model_id="auto", alpha_floor=15, edge_choke_px=1.0, unwhite=True, cache_key="pytest_ck_1")
+    _, info2 = remove_background(arr, model_id="auto", alpha_floor=20, edge_choke_px=0.5, unwhite=True, cache_key="pytest_ck_1")
+    assert info1["cache_hit"] is False
+    assert info2["cache_hit"] is True
+
+    # Isolated subprocess worker run + live progress callback
+    seen_pcts: list[int] = []
+    rec = default_recipe()
+    rec["background"]["anti_checkerboard"] = False
+    rec["background"]["ai_cutout"] = True
+    res = run_pipeline_isolated(inp, rec, output_folder="_pytest_worker", progress_cb=lambda p, _m: seen_pcts.append(p), timeout_sec=60)
+    assert res["outputs"]
+    assert max(seen_pcts) == 100
+
+    # New API control endpoints
+    client = TestClient(app)
+    assert client.get("/api/health").status_code == 200
+    assert client.post("/api/models/unload").json()["unloaded"] is True
+    assert client.post("/api/jobs/nonexistent/cancel").status_code == 200
+
+

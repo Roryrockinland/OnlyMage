@@ -28,6 +28,9 @@ export interface Recipe {
     ai_cutout: boolean
     model: string
     alpha_matting: boolean
+    alpha_floor: number
+    edge_choke_px: number
+    unwhite: boolean
     defringe: boolean
     neon_glow: boolean
     neon_cutoff: number
@@ -179,6 +182,9 @@ export const DEFAULT_RECIPE: Recipe = {
     ai_cutout: true,
     model: 'auto',
     alpha_matting: true,
+    alpha_floor: 12,
+    edge_choke_px: 0,
+    unwhite: true,
     defringe: true,
     neon_glow: false,
     neon_cutoff: 18,
