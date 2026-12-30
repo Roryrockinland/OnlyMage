@@ -78,7 +78,7 @@ def download_models(profile: str = "lite", only_model: str | None = None) -> int
     for m in targets:
         dest = MODELS_DIR / m["filename"]
         if is_valid_onnx_file(dest):
-            print(f"[models] ✓ Sudah ada & valid: {m['filename']}")
+            print(f"[models] [OK] Sudah ada & valid: {m['filename']}")
             ok_count += 1
             continue
         if dest.exists():
@@ -90,7 +90,7 @@ def download_models(profile: str = "lite", only_model: str | None = None) -> int
         try:
             _download_with_progress(m["url"], tmp, float(m["size_mb"]))
             tmp.replace(dest)
-            print(f"[models] ✓ Tersimpan: {dest}")
+            print(f"[models] [OK] Tersimpan: {dest}")
             ok_count += 1
         except Exception as exc:
             tmp.unlink(missing_ok=True)
@@ -100,6 +100,11 @@ def download_models(profile: str = "lite", only_model: str | None = None) -> int
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     p = argparse.ArgumentParser()
     p.add_argument("--profile", default="lite", choices=["lite", "standard", "full"])
     p.add_argument("--model", default=None, help="Unduh 1 model spesifik (mis: isnet-general-use)")
