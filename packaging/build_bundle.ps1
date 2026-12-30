@@ -63,7 +63,12 @@ Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile $GetPip -
 if ($LASTEXITCODE -ne 0) { throw "get-pip.py failed with exit code $LASTEXITCODE" }
 Remove-Item -Force $GetPip
 
-& (Join-Path $PyDir "python.exe") -m pip install --no-cache-dir --prefer-binary --no-warn-script-location -r (Join-Path $Root "requirements.txt")
+# Embeddable Python's ._pth forces isolated=1 (ignoring PYTHONPATH), so pip build-isolation overlays fail.
+# Install build helpers directly and pass --no-build-isolation so sdist packages (scour, pytoshop) install cleanly.
+& (Join-Path $PyDir "python.exe") -m pip install --no-cache-dir --prefer-binary --no-warn-script-location setuptools wheel
+if ($LASTEXITCODE -ne 0) { throw "pip install setuptools/wheel failed with exit code $LASTEXITCODE" }
+
+& (Join-Path $PyDir "python.exe") -m pip install --no-cache-dir --prefer-binary --no-build-isolation --no-warn-script-location -r (Join-Path $Root "requirements.txt")
 if ($LASTEXITCODE -ne 0) { throw "pip install failed with exit code $LASTEXITCODE" }
 
 Write-Host "==> [5/6] Copying application files..." -ForegroundColor Green
